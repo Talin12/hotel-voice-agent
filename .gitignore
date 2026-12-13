@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+.DS_Store
+
+# runtime databases and call logs
+var/
+
+# secrets
+.env
+
+# private working notes and the assignment brief are not part of the submission
+local_context.md
+*.pdf

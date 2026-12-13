@@ -1,0 +1,56 @@
+# Data and business rules owned by the PMS. In production this lives in the hotel's real
+# PMS (Opera, Mews, Cloudbeds...). The voice agent never reads this file: it only sees what
+# the PMS API returns.
+
+name: The Juniper House
+
+rules:
+  timezone: America/Los_Angeles
+  check_in_time: "15:00"
+  check_out_time: "11:00"
+  tax_percent: 12              # occupancy tax on the room subtotal
+  free_cancellation_hours: 48  # before check-in time on the arrival day
+  max_nights: 14
+  booking_horizon_days: 30     # how far ahead inventory is seeded and sellable
+  hold_minutes: 10             # how long an unpaid deposit hold keeps the room
+  deposit:                     # deposit = first night's rate plus tax
+    room_types: [SUITE]        # these room types always need one
+    min_nights: 3              # so does any stay this long or longer
+
+# Rates are per room per night in whole dollars; weekend = Friday and Saturday nights.
+room_types:
+  - code: QUEEN
+    name: Courtyard Queen
+    beds: one queen bed
+    max_occupancy: 2
+    description: Cozy room with one queen bed, overlooking the herb courtyard.
+    weekday_rate: 189
+    weekend_rate: 229
+    rooms: ["101", "102", "103", "104", "201", "202", "203", "204"]
+
+  - code: KING
+    name: Garden King
+    beds: one king bed
+    max_occupancy: 2
+    description: One king bed, a reading nook and a view of the gardens.
+    weekday_rate: 219
+    weekend_rate: 259
+    rooms: ["105", "106", "205", "206", "301", "302"]
+
+  - code: DOUBLE
+    name: Double Queen
+    beds: two queen beds
+    max_occupancy: 4
+    description: Two queen beds, good for families or friends traveling together.
+    weekday_rate: 249
+    weekend_rate: 289
+    rooms: ["107", "108", "207", "208"]
+
+  - code: SUITE
+    name: Juniper Suite
+    beds: one king bed plus a sofa bed
+    max_occupancy: 4
+    description: Our largest room, with a king bedroom, a separate living room with a sofa bed, and a private patio.
+    weekday_rate: 389
+    weekend_rate: 449
+    rooms: ["303", "304"]
