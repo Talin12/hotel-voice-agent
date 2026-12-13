@@ -3,8 +3,8 @@
 A voice AI front-desk agent for a fictional 20-room boutique hotel, backed by a dummy property
 management system (PMS) and a mock payment gateway, all built here.
 
-> **Status:** checkpoint 2 of 5. The PMS and the payment gateway are complete and tested. The
-> knowledge base, agent and the full write-up follow.
+> **Status:** checkpoint 3 of 5. The PMS, the payment gateway and the knowledge base are complete
+> and tested. The agent and the full write-up follow.
 
 ## Quickstart (services)
 
@@ -12,7 +12,7 @@ Requires Python 3.11+. No API keys are needed for anything in this section.
 
 ```bash
 make setup        # virtualenv + dependencies
-make test         # 55 tests, including the booking races and payment failures
+make test         # 62 tests, including the booking races and payment failures
 make race         # 20 callers, 1 room, 4 server processes, over HTTP
 make seed         # fresh demo data: 30 nights of inventory, demo reservations, empty payments ledger
 make up           # PMS on http://localhost:8001 and payments on http://localhost:8002 (docs at /docs)
@@ -183,3 +183,34 @@ curl -X POST localhost:8002/v1/charges -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: call-0001:731500:deposit:1' \
   -d '{"amount_cents": 50288, "card_token": "tok_...", "reference": "731500"}'
 ```
+
+## The knowledge base
+
+The hotel's knowledge is plain markdown in [`properties/juniper-house/kb/`](properties/juniper-house/kb/):
+34 sections across policies, rooms and amenities, hours and contact, location and nearby, and FAQs.
+Hotel staff could edit it without touching code. Every `##` section starts with a `Covers:` line
+saying which questions it answers:
+
+```markdown
+## Pets
+Covers: dogs, cats and other pets, pet fee, service animals, emotional support animals
+
+- Dogs are welcome: up to two dogs per room, each under 50 pounds, for a $75 cleaning fee per stay (not per night).
+```
+
+**How the agent uses it.** The system prompt gets a table of contents generated from the `Covers:`
+lines: section ids and topics, no facts. The agent fetches whole sections by id with a lookup
+tool, and answers hotel questions only from what it fetched. If the sections don't answer the
+question, it says it doesn't have that information and offers a message or a transfer instead of
+guessing. Every factual answer can be traced to the sections fetched in that call.
+
+**Why not embeddings.** With 34 curated sections, letting the model pick from a table of contents
+is more predictable than fuzzy search and has nothing to tune. Lookup sits behind one function,
+so a property with a large knowledge base (menus, events, local guides) can swap in keyword or
+vector search without touching the prompt or the tool.
+
+**Two sources of truth, tested to agree.** The PMS enforces the rules (check-in time, 48-hour
+cancellation window, deposits, tax, stay limits, room occupancy); the knowledge base explains
+them to callers. `tests/test_kb.py` checks that the wording in the knowledge base still matches
+`pms/hotel.yaml`. A malformed section, such as one missing its `Covers:` line, fails when the
+agent starts, not in the middle of a call.

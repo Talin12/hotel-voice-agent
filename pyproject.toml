@@ -20,7 +20,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["pms", "payments"]
+packages = ["pms", "payments", "agent"]
 
 [tool.setuptools.package-data]
 pms = ["schema.sql", "hotel.yaml"]
