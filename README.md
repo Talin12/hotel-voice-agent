@@ -3,19 +3,19 @@
 A voice AI front-desk agent for a fictional 20-room boutique hotel, backed by a dummy property
 management system (PMS) and a mock payment gateway, all built here.
 
-> **Status:** checkpoint 1 of 5. The PMS is complete and tested. The payment gateway, knowledge
-> base, agent and the full write-up follow.
+> **Status:** checkpoint 2 of 5. The PMS and the payment gateway are complete and tested. The
+> knowledge base, agent and the full write-up follow.
 
-## Quickstart (PMS)
+## Quickstart (services)
 
 Requires Python 3.11+. No API keys are needed for anything in this section.
 
 ```bash
 make setup        # virtualenv + dependencies
-make test         # 35 tests, including the booking races
+make test         # 55 tests, including the booking races and payment failures
 make race         # 20 callers, 1 room, 4 server processes, over HTTP
-make seed         # var/pms.db: 30 nights of rates and inventory plus demo reservations
-make pms          # API on http://localhost:8001, interactive docs at /docs
+make seed         # fresh demo data: 30 nights of inventory, demo reservations, empty payments ledger
+make up           # PMS on http://localhost:8001 and payments on http://localhost:8002 (docs at /docs)
 ```
 
 `make seed` prints the demo reservations (fixed confirmation numbers) and a grid of rooms free
@@ -129,3 +129,57 @@ Proof, in increasing realism:
 makes the second writer re-check `booked < total` after the first commits. `BEGIN IMMEDIATE` has
 no equivalent there. Instead, lock the nights in date order (`SELECT ... ORDER BY night FOR UPDATE`)
 so two overlapping stays can't deadlock.
+
+## The payment gateway (mock)
+
+A small, Stripe-shaped sandbox in [`payments/`](payments/), run as its own service with its own
+database. It shares no code with the PMS, just as a hotel's PMS and its payment provider wouldn't.
+No real money moves, and **only test cards work** (any future expiry, any 3-digit code):
+
+| Card | Result |
+|---|---|
+| `4242 4242 4242 4242`, `5555 5555 5555 4444` | Approved, with a receipt id |
+| `4000 0000 0000 0002` | Declined: `card_declined` |
+| `4000 0000 0000 9995` | Declined: `insufficient_funds` |
+| `4000 0000 0000 0069` | Declined: `expired_card` |
+| `4000 0000 0000 0127` | Declined: `incorrect_cvc` |
+| `4000 0000 0000 7775` | **Slow processor**: answers after `PAYMENTS_SLOW_SECONDS` (default 6), so a caller with a shorter timeout gives up, but the charge still succeeds |
+
+To simulate a failure on demand whatever the card, use `POST /v1/test/next-charge {"outcome": "insufficient_funds"}`.
+The forced outcome applies to the next charge only.
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/v1/tokens` | Swap card details for a token. Only brand and last four digits are kept |
+| POST | `/v1/charges` | Charge a token. **Requires `Idempotency-Key`.** `201` with `status` `succeeded`, `declined` (+ `decline_code`) or `processing` |
+| GET | `/v1/charges?idempotency_key=` | What happened to the charge sent with this key. `404` means no charge was made |
+| GET | `/v1/charges/{id}` | A charge by id |
+| POST | `/v1/refunds` | Refund all or part of a succeeded charge. **Requires `Idempotency-Key`** |
+| POST | `/v1/test/next-charge` | Force the next charge's outcome |
+
+Two rules every client must follow, and the agent does:
+
+1. **One idempotency key per payment attempt.** Sending the same request again with the same key
+   returns the original result and never charges twice. The agent uses keys like
+   `<call id>:<confirmation number>:deposit:<attempt>`. A new card is a new attempt, so it gets a
+   new key. Retrying after a timeout is the *same* attempt and reuses the key.
+2. **A timeout means "unknown", not "failed".** After a timeout, look the charge up by its key:
+   `processing` means wait, `succeeded` means it went through, `404` means it never arrived and a
+   retry with the same key is safe. Retrying blindly with a new key is how people get charged twice.
+
+**Card data.** The gateway stores no card numbers: a token keeps brand, last four, expiry and which
+scripted outcome its test card triggers. Card fields are `SecretStr` (masked in logs and reprs),
+and validation errors never echo submitted values. The voice agent never sees card numbers either:
+the caller enters them on a separate secure channel that talks to `/v1/tokens` directly, and the
+agent only gets back the token, brand and last four. In the text demo that channel is a masked
+keypad prompt; in production it would be DTMF capture such as Twilio `<Pay>`, or a payment link
+sent by SMS.
+
+```bash
+# Tokenize a declining card, then charge it (the key makes the call safe to repeat)
+curl -X POST localhost:8002/v1/tokens -H 'Content-Type: application/json' \
+  -d '{"number": "4000 0000 0000 0002", "exp_month": 12, "exp_year": 2030, "cvc": "123"}'
+curl -X POST localhost:8002/v1/charges -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: call-0001:731500:deposit:1' \
+  -d '{"amount_cents": 50288, "card_token": "tok_...", "reference": "731500"}'
+```

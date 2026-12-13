@@ -20,10 +20,11 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["pms"]
+packages = ["pms", "payments"]
 
 [tool.setuptools.package-data]
 pms = ["schema.sql", "hotel.yaml"]
+payments = ["schema.sql"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

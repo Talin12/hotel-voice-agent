@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import threading
 from datetime import datetime, time
 
 import pytest
 
+from payments.db import init_schema as init_payments_schema
+from payments.service import Gateway
 from pms.seed import create_inventory
 from pms.service import PMS
 from pms.settings import load_hotel
@@ -32,3 +35,16 @@ def pms(tmp_path, hotel, clock):
     yield service
     report = service.consistency_report()
     assert report.ok, report.mismatches
+
+
+@pytest.fixture
+def release_slow_charge():
+    """Set this event to let a 'slow processor' charge finish."""
+    return threading.Event()
+
+
+@pytest.fixture
+def gateway(tmp_path, clock, release_slow_charge):
+    db_path = tmp_path / "payments.db"
+    init_payments_schema(db_path)
+    return Gateway(db_path, clock=clock, sleep=lambda _seconds: release_slow_charge.wait(timeout=5))
