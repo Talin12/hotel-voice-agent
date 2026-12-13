@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
@@ -18,9 +19,12 @@ def signed_money(cents: int) -> str:
 
 
 def parse_money(text: str | int | float) -> int | None:
-    """'$502.88', '502.88', '502' or 502.88 -> 50288 cents; None if it isn't an amount."""
+    """'$502.88', '502.88 dollars', '1,005.76' or 502.88 -> cents; None if there is no amount in it."""
+    found = re.search(r"\d[\d,]*(?:\.\d+)?", str(text))
+    if found is None:
+        return None
     try:
-        value = Decimal(str(text).replace("$", "").replace(",", "").strip())
+        value = Decimal(found.group().replace(",", ""))
     except InvalidOperation:
         return None
     return int((value * 100).to_integral_value())

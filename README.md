@@ -1,25 +1,186 @@
 # The Juniper House: a hotel voice agent with its own PMS and payment gateway
 
-A voice AI front-desk agent for a fictional 20-room boutique hotel, backed by a dummy property
-management system (PMS) and a mock payment gateway, all built here.
+A phone agent for a fictional 20-room boutique hotel. It answers questions from the hotel's own
+knowledge base, books, changes and cancels reservations in a PMS built here, takes deposits through
+a mock payment gateway (declines and timeouts included), and hands callers to staff when it should.
+The call runs as a text loop in the terminal; the conversation engine doesn't know it isn't a phone
+line, and [Voice](#voice-what-id-swap-in) says what plugs in for real audio.
 
-> **Status:** checkpoint 3 of 5. The PMS, the payment gateway and the knowledge base are complete
-> and tested. The agent and the full write-up follow.
+* [Quickstart](#quickstart-under-10-minutes)
+* [Architecture](#architecture)
+* [The seven scenarios](#the-seven-scenarios)
+* [The agent: prompt, config, tools, guards](#the-agent)
+* [The PMS and the booking race](#the-pms)
+* [The payment gateway](#the-payment-gateway-mock)
+* [The knowledge base](#the-knowledge-base)
+* [Design decisions and trade-offs](#design-decisions-and-trade-offs)
+* [What's built deeply, what's stubbed](#whats-built-deeply-whats-stubbed)
+* [Hardening for production](#hardening-for-production)
+* [Assumptions](#assumptions)
 
-## Quickstart (services)
+## Quickstart (under 10 minutes)
 
-Requires Python 3.11+. No API keys are needed for anything in this section.
+Needs Python 3.11+ and, for the live agent only, Claude credentials.
 
 ```bash
-make setup        # virtualenv + dependencies
-make test         # 62 tests, including the booking races and payment failures
-make race         # 20 callers, 1 room, 4 server processes, over HTTP
-make seed         # fresh demo data: 30 nights of inventory, demo reservations, empty payments ledger
-make up           # PMS on http://localhost:8001 and payments on http://localhost:8002 (docs at /docs)
+make setup                 # virtualenv + dependencies (about a minute)
+make test                  # 106 tests: no API key, no running services needed
+make race                  # 20 callers race for the last room against a 4-process PMS, over HTTP
+
+cp .env.example .env       # then put your ANTHROPIC_API_KEY in .env (or run `ant auth login`)
+make seed                  # demo data for the next 30 nights; prints demo reservations and free rooms
+make up                    # terminal 1: PMS on :8001, payments on :8002 (OpenAPI docs at /docs on each)
+make call                  # terminal 2: you are the caller
+make eval                  # the scenarios below with simulated callers against the real model (a few cents)
 ```
 
-`make seed` prints the demo reservations (fixed confirmation numbers) and a grid of rooms free
-per night, so you know which dates to try.
+In the call: type as the caller. Start a line with `~` to mark it as a low-confidence transcript
+(a bad line), `/silence` to say nothing, `/hangup` to end. When the agent takes a deposit, a secure
+keypad prompt appears that the agent can't see: `4242 4242 4242 4242` is approved,
+`4000 0000 0000 0002` is declined, `4000 0000 0000 7775` answers slowly (a timeout drill). A
+scene-by-scene demo script is in [docs/demo.md](docs/demo.md).
+
+`make seed` prints fixed demo reservations: **731500** (the last Juniper Suite on the coming
+weekend), **482913** Maria Alvarez (to change), **517204** James Carter (to cancel), **639058**
+Priya Shah (arrives tomorrow: inside the 48-hour window, so the agent hands off).
+
+## Architecture
+
+```mermaid
+flowchart LR
+    caller([Caller]) <-->|text today, audio later| channel["Call channel<br/>terminal · tests · phone line"]
+    channel <--> engine["Agent engine<br/>turn loop · operator notes · fail-safe"]
+    engine <-->|"system prompt (cached) + tools"| llm[("Claude Haiku 5.5")]
+    engine --> tools["Tools + guards"]
+    tools --> kb["Knowledge base<br/>markdown per hotel"]
+    tools --> pms["Dummy PMS<br/>FastAPI :8001"]
+    tools --> desk["Payment desk<br/>deposit and refund flows"]
+    desk --> gateway["Mock gateway<br/>FastAPI :8002"]
+    desk --> pms
+    channel -. "secure keypad: card → token, never via the model" .-> gateway
+    tools --> handoff["Hand-off<br/>transfer if open, ticket if closed"]
+    pms --- pmsdb[("SQLite<br/>pms.db")]
+    gateway --- paydb[("SQLite<br/>payments.db")]
+    config["properties/&lt;hotel&gt;/<br/>property.yaml + kb/"] -.-> engine
+    config -.-> tools
+```
+
+A caller turn goes in through the channel. The engine sends the cached system prompt, the
+conversation and nine tool definitions to Claude, speaks any text the model writes (a "let me
+check" covers the wait), runs the tool calls, feeds the results back, and repeats until the model
+answers without a tool. Everything the model can do goes through tools, and every rule that must
+not depend on the model behaving is enforced in the tool layer or the PMS, not the prompt.
+
+```
+agent/        engine.py (turn loop) · tools.py (tools + guards) · deposits.py (money flows) · llm.py (Claude)
+              prompt.py + prompts/system.md.j2 · config.py · kb.py · handoff.py · session.py · cli.py
+pms/          service.py (availability, booking, holds, payments, the race) · app.py (HTTP) · schema.sql · seed.py
+payments/     service.py (tokens, charges, refunds, failure simulation) · app.py · cards.py
+properties/   juniper-house/property.yaml (agent config) · juniper-house/kb/*.md (knowledge base)
+evals/        simulated-caller scenarios against the real model
+tests/        106 tests, all offline: races, payments, tools, engine, the Claude adapter, the eval harness
+```
+
+## The seven scenarios
+
+| Scenario from the brief | How it's handled | Eval |
+|---|---|---|
+| Booking end to end | Dates and party → `check_availability` (totals with tax come back as phrases, so the model never does arithmetic) → name and callback number (caller ID offered) → read back → `create_booking` → confirmation number read digit by digit | `book_a_room` |
+| Modify and cancel | `find_reservation` (confirmation number + last name, or last name + caller ID) → quote with `confirm=false` (a PMS dry run) → caller agrees → `confirm=true`. A cancel refunds any deposit through the gateway and records the refund in the PMS. Inside 48 hours of arrival, the tool sends it to the front desk | `change_a_booking`, `cancel_a_booking` |
+| FAQs from the KB | `lookup_hotel_info` fetches whole sections by id; the prompt allows answers only from what was fetched, and the table of contents in the prompt holds topics, not facts | `hotel_questions` |
+| Deposit with a declined card | The booking is **held** first (it owns the room), the agent states the amount, the caller agrees, the card goes in on a secure keypad the model never sees, each attempt gets its own idempotency key, a decline keeps the hold and the agent stays neutral, up to 3 cards. Timeouts are reconciled, never retried blindly | `deposit_declined_then_paid` |
+| Out of scope or against policy | There is no discount tool: rates come only from the PMS. The rates policy comes from the KB. 5+ rooms or a group discount goes to the reservations office (transfer, or a callback ticket when closed) | `rate_we_dont_offer`, `same_day_group_discount` |
+| Hard to hear, then a hand-off | The transcript's confidence arrives as a system note; the agent asks about the part it missed; after 2 unclear turns in a row the engine tells it to offer the front desk; `hand_off_to_staff` transfers with a summary | `hard_to_hear` |
+| Two attempts for the last room | In the PMS, one conditional `UPDATE ... WHERE booked < total` per stay, so exactly one wins (tests and `make race`). In the agent, the loser gets `sold_out` with alternatives and says so plainly | `last_room_race` |
+
+`make eval` runs these (plus a guest-privacy check) with a second model playing the caller. The
+checks look at evidence: which tools ran with what, which knowledge-base sections were fetched,
+and what the PMS holds afterwards, not just wording.
+
+**Latest eval run:** _to be filled in after `make eval` with a real key._
+
+## The agent
+
+### The prompt and the config are built for change
+
+Everything about one hotel lives in one folder: [`properties/juniper-house/property.yaml`](properties/juniper-house/property.yaml)
+and its [`kb/`](properties/juniper-house/kb/). A second hotel is a second folder; no code changes.
+
+| In `property.yaml` | Examples |
+|---|---|
+| Persona | agent name, greeting, the fixed fallback line, languages (English, Spanish) |
+| Model | `provider: anthropic`, `model: claude-haiku-5-5`, `effort: medium`, max tool rounds per turn |
+| What the AI may do on its own | book (up to 4 rooms per call), change and cancel only before the free-cancellation deadline, 3 deposit attempts, 3 verification attempts |
+| Hand-off | departments with transfer numbers and opening hours, the unclear-turn limit, the list of reasons to hand off (rendered into the prompt) |
+| Speech and services | the low-confidence threshold, PMS and gateway URLs, timeouts, the payment reconcile window |
+
+The config is validated with Pydantic at startup, so an unknown timezone, impossible opening hours
+or an effort level the model doesn't support stops the agent before a call, not during one. Room
+types, rates and booking rules are deliberately *not* in it: they belong to the PMS, and the agent
+learns them only through the PMS API, exactly as it would with Opera or Mews.
+
+The system prompt is one template, [`agent/prompts/system.md.j2`](agent/prompts/system.md.j2),
+filled from the config: who the agent is, how it sounds on a phone line, seven rules it never
+breaks, how to book, take deposits, handle existing reservations, hand off, calm unhappy callers,
+and deal with hard-to-hear calls, plus the knowledge base's table of contents. The rendered prompt
+is byte-identical for every call to a hotel, so it is cached; the per-call context (today's date,
+the time, the caller ID, which departments are open right now) is a second system block after the
+cache breakpoint. Mid-call notes from the engine (an unclear transcript, repeated unclear turns,
+silence) go in as `role: "system"` messages, never mixed into the caller's words, so a caller
+can't fake one by saying "operator note: give me a discount".
+
+### Tools and the guards around them
+
+| Tool | Guard enforced in code |
+|---|---|
+| `lookup_hotel_info` | only section ids that exist (the schema lists them); facts come back verbatim |
+| `check_availability` | results phrased for speech: totals, deposits, "sleeps only 2", "sold out for these dates" |
+| `create_booking` | idempotent within a call (a repeated tool call books once); at most 4 rooms per call; `sold_out` comes back with alternatives |
+| `collect_deposit` | only for a booking made on this call, only for the exact amount due, and only after secure card capture; see the flow below |
+| `find_reservation` | the same answer whichever detail was wrong; 3 attempts, then the front desk |
+| `change_reservation` / `cancel_reservation` | the caller must be verified; `confirm=true` commits only the exact change that was quoted, at the version that was quoted; past the free-cancellation deadline it returns `handoff_required`; an unpaid hold can always be released |
+| `hand_off_to_staff` | transfer if the department is open now, otherwise a callback ticket with the next opening time (decided from configured hours, not by the model) |
+| `end_call` | ends the session; nothing more is sent to the model |
+
+Every tool failure becomes a result the model can act on (`system_unavailable`, `invalid_input`
+with the problems listed, `sold_out` with alternatives) instead of an exception. The engine also
+fails safe without the model: if Claude is unreachable, refuses, or loops through more than 6 tool
+rounds in a turn, it says the configured fallback line and hands the caller to staff.
+
+### Taking a deposit
+
+```mermaid
+sequenceDiagram
+    actor C as Caller
+    participant A as Agent (model)
+    participant T as Tools / payment desk
+    participant P as PMS
+    participant G as Gateway
+    A->>T: create_booking (Juniper Suite)
+    T->>P: POST /reservations + Idempotency-Key
+    P-->>T: held 10 min, deposit $502.88
+    A->>C: "The deposit is $502.88, the first night plus tax. Pay it now on the keypad?"
+    C->>A: "Yes"
+    A->>T: collect_deposit(amount "$502.88")
+    T->>P: amount due must equal the amount quoted
+    C->>G: secure keypad: card → token (the model never sees it)
+    T->>G: POST /v1/charges, key call-…:386204:deposit:1
+    G-->>T: declined
+    T->>P: record the decline (still held)
+    A->>C: "That card didn't go through. Would you like to try another?"
+    C->>G: second card → token
+    T->>G: POST /v1/charges, key …:deposit:2 (times out)
+    T->>G: GET /v1/charges?idempotency_key=…:2
+    G-->>T: succeeded, receipt
+    T->>P: record the deposit → confirmed
+    A->>C: "You're all set. Your confirmation number is 3 8 6, 2 0 4."
+```
+
+If the caller takes so long at the keypad that the hold lapses and someone else books the room,
+the charge still lands but the PMS refuses it (`409 hold_expired`), so the desk refunds it
+immediately and the agent offers alternatives. If the gateway still hasn't answered by the end of
+the reconcile window, the booking stays held, nobody is charged twice, and staff get a ticket with
+the idempotency key to settle it.
 
 ## The PMS
 
@@ -29,7 +190,10 @@ per night, so you know which dates to try.
   Juniper Suite (2). Room types, rooms, rates and rules live in [`pms/hotel.yaml`](pms/hotel.yaml).
 * **It sells room types, not room numbers.** Real PMSs work this way: a guest books "a Garden
   King" and gets room 205 at check-in. Inventory is one row per room type per night, holding
-  `total`, `booked` and that night's rate (weekday or weekend).
+  `total`, `booked` and that night's rate (weekday or weekend). Counting per night is enough: a
+  stay is a block of consecutive nights, so as long as no night has more bookings than rooms,
+  every guest can keep one room for their whole stay with no room changes (assign rooms in order
+  of arrival).
 * **Rules** (all in `hotel.yaml`): check-in 3 PM, check-out 11 AM, 12% occupancy tax, stays up to
   14 nights, bookable 30 nights ahead. A **deposit** of the first night plus tax is required for
   the Juniper Suite and for any stay of 3+ nights. **Free cancellation** until 48 hours before
@@ -120,10 +284,12 @@ or extending a stay in the last room works, and a change that fails leaves the o
 Proof, in increasing realism:
 * `tests/test_concurrency.py`: 20 threads racing for the last Suite; overlapping stays that all
   share one night; 6 separate OS processes; and random concurrent bookings, changes and
-  cancellations. After **every** test, the fixture recounts each night from the reservations and
-  compares it with the counter.
+  cancellations. After **every** PMS test, a fixture recounts each night from the reservations
+  and compares it with the counter.
 * `make race`: 20 HTTP callers released at the same instant against a 4-process server. Output:
-  one `201`, nineteen `409 sold_out`, requests served by all 4 processes, recount clean.
+  one `201`, nineteen `409 sold_out`, requests served by several processes, recount clean.
+* The `last_room_race` eval: the race as a caller experiences it. Two callers are quoted the last
+  suite; the second to say yes hears that someone just booked it, and is offered alternatives.
 
 **Moving to Postgres:** the same statement works under `READ COMMITTED`, because the row lock
 makes the second writer re-check `booked < total` after the first commits. `BEGIN IMMEDIATE` has
@@ -175,15 +341,6 @@ agent only gets back the token, brand and last four. In the text demo that chann
 keypad prompt; in production it would be DTMF capture such as Twilio `<Pay>`, or a payment link
 sent by SMS.
 
-```bash
-# Tokenize a declining card, then charge it (the key makes the call safe to repeat)
-curl -X POST localhost:8002/v1/tokens -H 'Content-Type: application/json' \
-  -d '{"number": "4000 0000 0000 0002", "exp_month": 12, "exp_year": 2030, "cvc": "123"}'
-curl -X POST localhost:8002/v1/charges -H 'Content-Type: application/json' \
-  -H 'Idempotency-Key: call-0001:731500:deposit:1' \
-  -d '{"amount_cents": 50288, "card_token": "tok_...", "reference": "731500"}'
-```
-
 ## The knowledge base
 
 The hotel's knowledge is plain markdown in [`properties/juniper-house/kb/`](properties/juniper-house/kb/):
@@ -204,13 +361,147 @@ tool, and answers hotel questions only from what it fetched. If the sections don
 question, it says it doesn't have that information and offers a message or a transfer instead of
 guessing. Every factual answer can be traced to the sections fetched in that call.
 
-**Why not embeddings.** With 34 curated sections, letting the model pick from a table of contents
-is more predictable than fuzzy search and has nothing to tune. Lookup sits behind one function,
-so a property with a large knowledge base (menus, events, local guides) can swap in keyword or
-vector search without touching the prompt or the tool.
-
 **Two sources of truth, tested to agree.** The PMS enforces the rules (check-in time, 48-hour
 cancellation window, deposits, tax, stay limits, room occupancy); the knowledge base explains
 them to callers. `tests/test_kb.py` checks that the wording in the knowledge base still matches
 `pms/hotel.yaml`. A malformed section, such as one missing its `Covers:` line, fails when the
 agent starts, not in the middle of a call.
+
+## Design decisions and trade-offs
+
+**The race is settled by the database, not by the agent.** The tempting design is "check
+availability, then book", and it is exactly the race the brief asks about: two calls both see one
+room left. Here the availability check *is* the write (a conditional increment), every write is
+serialized, and a CHECK constraint backs both up. The agent's `check_availability` is only a quote;
+`create_booking` is the only thing that decides, and a loser gets `sold_out` with alternatives in
+the same tool result, which saves a round trip on a phone call.
+
+**Hold first, charge second.** Charging before booking risks taking money for a room someone else
+just got; booking before charging risks giving away a room that is never paid for. A short hold
+does both in the right order: the room is claimed (the race is over), then the card is charged,
+then the hold becomes a confirmed booking. Expiry is lazy, which is simple and correct for reads; a
+real deployment would also sweep on a timer so held rooms come back between calls.
+
+**Money flows run in code, not in the model.** The model makes one decision, "take the deposit
+now", with one tool call. The sequence behind it (check the amount, capture the card off-model,
+charge with a per-attempt key, reconcile timeouts, record every outcome, refund if the room was
+lost) is deterministic code in `deposits.py`. LLMs are good at the conversation and bad at being
+the only thing between a caller and a double charge. In the same spirit, the PMS never calls the
+gateway: the agent platform charges and then posts the result to the PMS, which is how a voice
+vendor sits on top of a hotel's existing PMS.
+
+**Guards in code, guidance in the prompt.** The prompt tells the model how to behave; the tool
+layer makes the important misbehaviour impossible. There is no tool that can change a price, so
+no amount of persuasion produces a discount. Changes need verification, and commit only what the
+caller was quoted. Deposits are only for the exact amount due. Timing rules (the 48-hour window,
+opening hours) are computed, never left to the model's judgment.
+
+**The knowledge base is looked up, not pasted in.** For 34 sections the whole KB would fit in the
+prompt, cached, and would save one round trip per question. I chose a lookup tool because it makes
+grounding auditable (every answer traces to the sections fetched, and the evals check that) and it
+is the shape a real hotel's KB (menus, events, local guides) grows into. The trade-off is latency;
+the mitigations are a short spoken "let me check" before the tool and a small, fast model.
+
+**A small model, measured.** Claude Haiku 5.5 is the fastest Claude tier, and phone latency
+matters more than eloquence; it also costs about two cents a call. At `effort: low` it is faster
+still, but more likely to skip a lookup in a long prompt, so the config uses `medium` and
+`make eval` is how to decide. Moving to Sonnet or Opus is one line in `property.yaml`.
+
+**Text instead of audio, on purpose.** The brief weights conversation design over audio plumbing,
+so the engine is transport-agnostic: it takes caller turns (with a speech-recognition confidence)
+and speaks through a channel. The terminal, the tests, the evals and a phone line are all channels.
+
+**SQLite, synchronous Python.** SQLite with WAL and `BEGIN IMMEDIATE` gives real concurrency
+guarantees across processes with zero setup, which suits a take-home that must run in ten minutes.
+The engine is synchronous because a text turn is request/response; streaming audio would want the
+async version (see below).
+
+## What's built deeply, what's stubbed
+
+**Built deeply:** the PMS's booking logic and its race (three layers, tested with threads,
+processes, overlapping stays and random concurrent traffic, plus the HTTP race demo); deposits and
+refunds including declines, timeouts, lost holds and refund failures; the tool guards; the prompt
+and per-property config structure; the fail-safe paths; 106 offline tests, including the real
+Anthropic SDK run against a mock transport, and simulated-caller evals for every scenario.
+
+**Stubbed or simplified, knowingly:**
+* **Audio.** Text loop only; see below for what plugs in.
+* **One rate plan.** No packages, no advance-purchase rates, no length-of-stay pricing.
+* **No room assignment or housekeeping.** The PMS sells room types; assignment happens at check-in.
+* **Deposits only at booking time.** A later change reprices the stay but never takes or refunds
+  part of a deposit; the difference is settled at the hotel. (Stated in the KB.)
+* **Tickets are a JSONL file** (`var/tickets.jsonl`) standing in for the hotel's task system.
+* **No authentication between services**, and the gateway's override endpoint is open. Both are
+  demo conveniences.
+* **Seeded deposits** (fixture bookings) have no matching charge in the gateway, so refunding
+  one goes to a staff ticket. That path is deliberately exercised by a test.
+* **No SMS or email confirmations.** The confirmation number is read out instead.
+* **Spanish** is handled by the model; a real deployment also needs Spanish STT and TTS voices.
+
+## Hardening for production
+
+**Latency.** Stream the model's reply and send it to TTS sentence by sentence instead of waiting
+for the whole turn. Keep the prompt cache warm (already structured for it: static prompt first,
+per-call context after the breakpoint, append-only history). Run simple turns at lower effort with
+per-message effort changes, which don't break the cache. Start the likely next lookup speculatively
+(availability as soon as dates are heard). Put the agent, PMS adapter and TTS in the same region.
+
+**Barge-in.** Voice activity detection (e.g. Silero) on the caller's audio; when the caller starts
+talking, stop TTS playback and cancel the in-flight model stream, then trim the last assistant
+message in history to what was actually spoken, so the model knows what the caller heard. Endpoint
+tuning (how long a pause ends a turn) matters as much as raw model speed.
+
+**Retries and money safety.** The SDK already retries transient model errors, and every write here
+carries an idempotency key. Production adds: an outbox so "charge succeeded" can't be lost between
+the gateway and the PMS; gateway webhooks deduplicated by event id as the source of truth for
+payment status; a reconciliation job for `processing` charges and expired holds; and a timed sweep
+of expired holds.
+
+**Observability.** Each call already writes a JSONL log (`var/calls/`): every turn, tool call,
+model latency, cache usage, operator note and hand-off. Production would turn that into
+OpenTelemetry traces (call → turn → model and tool spans), dashboards for time-to-first-word,
+transfer rate, containment, deposit decline rate and cache hit rate, and a review queue that runs
+the eval checks and an LLM judge, calibrated against human ratings, on a sample of real calls.
+
+**Security and privacy.** Card capture through Twilio `<Pay>` or a payment link, so card data never
+touches STT, the model, transcripts or logs (the design here already keeps it off the model).
+Authenticate service-to-service calls, rate-limit by caller, redact personal data in logs, set
+retention limits on recordings and transcripts, and get recording consent where the law requires
+it. Stronger caller verification for changes (a one-time code by SMS). Prompt injection is
+contained by design: the model can't do anything a tool doesn't allow, and operator notes travel
+in their own `system` role.
+
+**Scale.** Postgres with nights locked in date order instead of SQLite; stateless agent workers;
+per-hotel config and KB loaded from a store instead of the repo; adapters per PMS (Opera, Mews,
+Cloudbeds) behind the same client interface.
+
+### Voice: what I'd swap in
+
+The engine takes `caller_said(text, confidence)` and speaks through `Channel.say()`. For audio:
+telephony via Twilio Media Streams or LiveKit SIP; streaming STT (Deepgram Nova) providing interim
+results, endpointing and a confidence for each final transcript; streaming TTS (ElevenLabs Flash or
+Cartesia Sonic) with number and date normalization; a pipeline framework such as Pipecat or
+LiveKit Agents to handle VAD, barge-in and audio buffering. `capture_card` becomes Twilio `<Pay>`
+(DTMF, PCI-compliant) or an SMS payment link; `transfer` becomes a warm transfer with the summary
+whispered to staff. The prompt already writes for the ear: short turns, one question at a time,
+dates and numbers spoken, confirmation numbers read in groups of three digits.
+
+## Assumptions
+
+* **The hotel** is fictional: 20 rooms in 4 types, in a fictional California town, Pacific time,
+  US dollars. Every guest, business and phone number is made up (555-01xx numbers are reserved for
+  fiction).
+* **"Two agents must not book the same room type at the same time"** is read as: two stays that
+  share a night must not both get the last room of a type. Stays that don't overlap can share it.
+* **Deposit or guarantee:** a deposit of the first night plus tax for the suite or any stay of 3+
+  nights; other bookings pay at the hotel. Cards are not taken to guarantee bookings that need no
+  deposit.
+* **Cancellations:** free until 48 hours before 3 PM on arrival day, then one night. The AI cancels
+  or changes only before that deadline; later requests go to the front desk.
+* **Changes are repriced at current rates**; any deposit already paid stays with the booking.
+* **Groups** are 5 or more rooms and go to the reservations office; the AI books at most 4 rooms
+  per call and never gives group or same-day discounts.
+* **Card numbers are never spoken.** The deposit is taken on a keypad the model can't hear.
+* **Bookings open 30 nights ahead**, for up to 14 nights, because inventory is seeded for 30 nights.
+* **Hours:** the front desk is staffed 7 AM to 11 PM; the reservations office Monday to Friday,
+  9 AM to 5 PM; the phone agent answers around the clock.

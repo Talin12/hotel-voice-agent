@@ -22,12 +22,12 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["pms", "payments", "agent"]
+packages = ["pms", "payments", "agent", "agent.prompts"]
 
 [tool.setuptools.package-data]
 pms = ["schema.sql", "hotel.yaml"]
 payments = ["schema.sql"]
-agent = ["prompts/*.j2"]
+"agent.prompts" = ["*.j2"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
