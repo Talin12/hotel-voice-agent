@@ -32,7 +32,10 @@ class Rules(BaseModel):
     @field_validator("timezone")
     @classmethod
     def _known_timezone(cls, value: str) -> str:
-        ZoneInfo(value)  # raises for an unknown zone, so a typo fails at startup, not mid-call
+        try:
+            ZoneInfo(value)  # a typo fails at startup, not mid-call
+        except (KeyError, ValueError) as exc:  # ZoneInfoNotFoundError is a KeyError
+            raise ValueError(f"unknown timezone {value!r}") from exc
         return value
 
     @property

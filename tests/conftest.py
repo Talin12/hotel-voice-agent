@@ -48,3 +48,11 @@ def gateway(tmp_path, clock, release_slow_charge):
     db_path = tmp_path / "payments.db"
     init_payments_schema(db_path)
     return Gateway(db_path, clock=clock, sleep=lambda _seconds: release_slow_charge.wait(timeout=5))
+
+
+@pytest.fixture
+def env(pms, gateway, clock, tmp_path):
+    """Everything an agent tool call needs, on in-process services (see tests/agent_env.py)."""
+    from tests.agent_env import build_env
+
+    return build_env(pms, gateway, clock, tmp_path)

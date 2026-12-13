@@ -10,6 +10,8 @@ dependencies = [
     "pyyaml>=6.0",
     "httpx>=0.27",
     "tzdata>=2024.1",
+    "anthropic>=2.20",
+    "jinja2>=3.1",
 ]
 
 [project.optional-dependencies]
@@ -25,12 +27,15 @@ packages = ["pms", "payments", "agent"]
 [tool.setuptools.package-data]
 pms = ["schema.sql", "hotel.yaml"]
 payments = ["schema.sql"]
+agent = ["prompts/*.j2"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 filterwarnings = [
     # Starlette 1.x nudges TestClient users toward httpx2; plain httpx works fine for these tests.
     "ignore:Using .httpx. with .starlette.testclient.:UserWarning",
+    # The payment client passes a timeout per request; harmless against the in-process test client.
+    "ignore:You should not use the 'timeout' argument with the TestClient:UserWarning",
 ]
 
 [tool.ruff]

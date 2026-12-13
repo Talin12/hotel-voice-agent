@@ -1,0 +1,66 @@
+# How the voice agent behaves at one hotel. A second hotel is a second folder like this one, with
+# its own property.yaml and kb/; no code changes. Room types, rates, availability and booking rules
+# are deliberately NOT here: they belong to the hotel's PMS, and the agent learns them only
+# through the PMS API.
+
+property:
+  id: juniper-house
+  name: The Juniper House
+  description: 20-room boutique hotel in California wine country
+  timezone: America/Los_Angeles
+
+agent:
+  name: June
+  greeting: Thank you for calling The Juniper House, this is June. How can I help you today?
+  # Said without the model when something breaks (model down, tools failing, a runaway loop).
+  fallback_line: I'm sorry, I'm having trouble on my end, so let me get you to someone who can help.
+  languages: [English, Spanish]  # the first is the default; the others are used if the caller speaks them
+
+llm:
+  provider: anthropic
+  # Haiku is the fastest Claude tier, which matters on a phone line, at about 2 cents a call.
+  # For harder conversations, change this one line to claude-sonnet-5-5 or claude-opus-5-5.
+  model: claude-haiku-5-5
+  effort: medium  # 'low' answers faster but is likelier to skip a lookup; compare with `make eval`
+  max_tokens: 4096  # includes the model's thinking
+  timeout_seconds: 20
+  max_tool_rounds: 6  # per caller turn; past this the agent stops and hands off
+
+speech:
+  low_confidence_below: 0.6  # transcripts scoring below this are flagged to the model as unclear
+
+services:
+  pms_url: http://localhost:8001
+  payments_url: http://localhost:8002
+  timeout_seconds: 5
+  payment_timeout_seconds: 3  # stop waiting for a charge's response after this...
+  payment_reconcile_seconds: 12  # ...then look the charge up by idempotency key for up to this long
+
+# What the AI may do on its own. The PMS allows staff more; these limits are the agent's.
+permissions:
+  can_book: true
+  max_rooms_per_call: 4  # 5 or more rooms is a group booking for the reservations office
+  can_change_and_cancel: true
+  only_before_free_cancellation_deadline: true  # later changes and cancellations go to the front desk
+  max_deposit_attempts: 3
+  max_failed_verifications: 3
+
+handoff:
+  departments:
+    front_desk:
+      label: the front desk
+      transfer_number: "+1 707 555 0100"
+      hours: {daily: "07:00-23:00"}
+    reservations_office:
+      label: the reservations office
+      transfer_number: "+1 707 555 0101"
+      hours: {weekdays: "09:00-17:00"}
+  max_unclear_turns: 2  # unclear turns in a row before the agent is told to offer a transfer
+  # Rendered into the system prompt as the reasons to hand off.
+  hand_off_when:
+    - The caller asks for a person, a manager or a particular member of staff.
+    - A complaint about a stay, a refund dispute or a question about charges.
+    - A group of 5 or more rooms, a wedding or an event (the reservations office).
+    - A change or cancellation that a tool says must go to the front desk.
+    - You still can't understand the caller after asking twice.
+    - Anything your tools can't do, such as lost property or a request you can't add to a booking.

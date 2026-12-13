@@ -1,0 +1,169 @@
+"""Per-property agent configuration: load properties/<id>/property.yaml and validate it.
+
+Validation happens at startup, so a typo in a hotel's config (an unknown timezone, malformed
+opening hours, an effort level the model doesn't support) stops the agent before a call
+rather than in the middle of one.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, time, timedelta
+from pathlib import Path
+from typing import Literal
+from zoneinfo import ZoneInfo
+
+import yaml
+from pydantic import BaseModel, Field, field_validator
+
+PROPERTIES_DIR = Path(__file__).parent.parent / "properties"
+
+_DAY_KEYS = {
+    "mon": [0], "tue": [1], "wed": [2], "thu": [3], "fri": [4], "sat": [5], "sun": [6],
+    "weekdays": [0, 1, 2, 3, 4], "weekends": [5, 6], "daily": [0, 1, 2, 3, 4, 5, 6],
+}  # fmt: skip
+_DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+
+class PropertyInfo(BaseModel):
+    id: str
+    name: str
+    description: str
+    timezone: str
+
+    @field_validator("timezone")
+    @classmethod
+    def _known_timezone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (KeyError, ValueError) as exc:  # ZoneInfoNotFoundError is a KeyError
+            raise ValueError(f"unknown timezone {value!r}") from exc
+        return value
+
+    @property
+    def tz(self) -> ZoneInfo:
+        return ZoneInfo(self.timezone)
+
+
+class Persona(BaseModel):
+    name: str
+    greeting: str
+    fallback_line: str
+    languages: list[str] = Field(min_length=1)
+
+
+class LLMSettings(BaseModel):
+    provider: Literal["anthropic"]
+    model: str
+    effort: Literal["low", "medium", "high"]
+    max_tokens: int = Field(ge=256)
+    timeout_seconds: float = Field(gt=0)
+    max_tool_rounds: int = Field(ge=1, le=20)
+
+
+class SpeechSettings(BaseModel):
+    low_confidence_below: float = Field(ge=0, le=1)
+
+
+class ServiceSettings(BaseModel):
+    pms_url: str
+    payments_url: str
+    timeout_seconds: float = Field(gt=0)
+    payment_timeout_seconds: float = Field(gt=0)
+    payment_reconcile_seconds: float = Field(ge=0)
+
+
+class Permissions(BaseModel):
+    can_book: bool
+    max_rooms_per_call: int = Field(ge=1)
+    can_change_and_cancel: bool
+    only_before_free_cancellation_deadline: bool
+    max_deposit_attempts: int = Field(ge=1)
+    max_failed_verifications: int = Field(ge=1)
+
+
+class Department(BaseModel):
+    label: str
+    transfer_number: str
+    hours: dict[str, str]
+
+    @field_validator("hours")
+    @classmethod
+    def _valid_hours(cls, hours: dict[str, str]) -> dict[str, str]:
+        for key, span in hours.items():
+            if key not in _DAY_KEYS:
+                raise ValueError(f"unknown day key {key!r}; use one of {sorted(_DAY_KEYS)}")
+            _parse_span(span)
+        return hours
+
+    def _span_on(self, weekday: int) -> tuple[time, time] | None:
+        span = None
+        for key, value in self.hours.items():  # later, more specific keys win
+            if weekday in _DAY_KEYS[key]:
+                span = _parse_span(value)
+        return span
+
+    def is_open(self, local_now: datetime) -> bool:
+        span = self._span_on(local_now.weekday())
+        return span is not None and span[0] <= local_now.time() < span[1]
+
+    def next_opening(self, local_now: datetime) -> datetime | None:
+        for offset in range(8):
+            day = (local_now + timedelta(days=offset)).date()
+            span = self._span_on(day.weekday())
+            if span is None:
+                continue
+            opening = datetime.combine(day, span[0], tzinfo=local_now.tzinfo)
+            if opening > local_now:
+                return opening
+        return None
+
+    def describe_hours(self) -> str:
+        parts = []
+        for key, span in self.hours.items():
+            opens, closes = _parse_span(span)
+            days = {"daily": "every day", "weekdays": "Monday to Friday", "weekends": "Saturday and Sunday"}.get(
+                key, _DAY_NAMES[_DAY_KEYS[key][0]]
+            )
+            parts.append(f"{_clock(opens)} to {_clock(closes)} {days}")
+        return ", ".join(parts)
+
+
+class HandoffSettings(BaseModel):
+    departments: dict[str, Department] = Field(min_length=1)
+    max_unclear_turns: int = Field(ge=1)
+    hand_off_when: list[str] = Field(min_length=1)
+
+
+class PropertyConfig(BaseModel):
+    property: PropertyInfo
+    agent: Persona
+    llm: LLMSettings
+    speech: SpeechSettings
+    services: ServiceSettings
+    permissions: Permissions
+    handoff: HandoffSettings
+    kb_dir: Path
+
+
+def load_property(property_id: str, properties_dir: Path = PROPERTIES_DIR) -> PropertyConfig:
+    folder = properties_dir / property_id
+    with open(folder / "property.yaml") as fh:
+        raw = yaml.safe_load(fh)
+    config = PropertyConfig.model_validate({**raw, "kb_dir": folder / "kb"})
+    if config.property.id != property_id:
+        raise ValueError(f"{folder}/property.yaml says id {config.property.id!r}, expected {property_id!r}")
+    return config
+
+
+def _parse_span(span: str) -> tuple[time, time]:
+    opens, _, closes = span.partition("-")
+    start, end = time.fromisoformat(opens.strip()), time.fromisoformat(closes.strip())
+    if end <= start:
+        raise ValueError(f"opening hours {span!r} must close after they open")
+    return start, end
+
+
+def _clock(moment: time) -> str:
+    suffix = "AM" if moment.hour < 12 else "PM"
+    hour = moment.hour % 12 or 12
+    return f"{hour}:{moment.minute:02d} {suffix}" if moment.minute else f"{hour} {suffix}"
