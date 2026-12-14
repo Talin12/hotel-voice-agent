@@ -1,0 +1,522 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Juniper House: front desk line</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Alegreya:ital,wght@0,400;0,500;0,700;1,400&family=Alegreya+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --paper: #e9ede6;       /* sage paper */
+    --paper-deep: #dde4d9;  /* the dock */
+    --sheet: #f6f8f3;       /* fields and the keypad */
+    --ink: #22302b;         /* deep juniper green, for the caller and the page */
+    --needle: #5e6e66;      /* structure: names, notes, rules */
+    --berry: #3f4e85;       /* June */
+    --bloom: #c5cce3;       /* June's quiet tint: stage directions, focus */
+    --brass: #9a7536;       /* money, and only money */
+    --brass-deep: #7a5b27;
+    --brick: #9b3b2e;       /* problems */
+    --serif: "Alegreya", Georgia, "Times New Roman", serif;
+    --sans: "Alegreya Sans", "Gill Sans", "Helvetica Neue", Arial, sans-serif;
+    --gutter: 5.5rem;
+    --gap: 1.25rem;
+  }
+  * { box-sizing: border-box; }
+  html { font-size: 17px; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font: 400 1rem/1.5 var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  button, input { font: inherit; color: inherit; }
+  :focus-visible { outline: 3px solid var(--bloom); outline-offset: 2px; }
+
+  .letterhead, .script, .dock-inner { max-width: 46rem; margin: 0 auto; padding-left: 1.5rem; padding-right: 1.5rem; }
+
+  .letterhead {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
+    padding-top: 2.4rem; padding-bottom: 1rem;
+    border-bottom: 1px solid color-mix(in srgb, var(--needle) 40%, transparent);
+  }
+  .letterhead h1 { margin: 0; font: 500 2.1rem/1.1 var(--serif); letter-spacing: -0.01em; }
+  .letterhead .line { margin: 0.25rem 0 0; color: var(--needle); }
+  .state { display: flex; align-items: center; gap: 0.9rem; color: var(--needle); }
+  .state #status { font-weight: 500; }
+  .state.live #status { color: var(--berry); }
+
+  .script { padding-top: 1.75rem; padding-bottom: 13rem; }
+
+  .welcome { padding-top: 2.5rem; max-width: 36rem; }
+  .welcome h2 { margin: 0 0 0.6rem; font: 500 1.75rem/1.2 var(--serif); }
+  .welcome p { margin: 0 0 0.9rem; color: color-mix(in srgb, var(--ink) 85%, var(--paper)); }
+  .welcome .try { color: var(--needle); }
+  .welcome .problem { color: var(--brick); }
+
+  .turn { display: grid; grid-template-columns: var(--gutter) 1fr; column-gap: var(--gap); margin-top: 1.35rem; }
+  .turn .who { text-align: right; color: var(--needle); padding-top: 0.25rem; line-height: 1.25; }
+  .turn .who small { display: block; font-size: 0.78rem; color: color-mix(in srgb, var(--needle) 75%, var(--paper)); }
+  .turn .words { margin: 0; }
+  .turn.june .who { color: var(--berry); font-weight: 500; }
+  .turn.june .words { font: 400 1.32rem/1.5 var(--serif); }
+  .turn.caller .words { font-size: 1.1rem; line-height: 1.5; }
+  .turn.caller .words .unclear { color: var(--needle); font-size: 0.85rem; margin-left: 0.4rem; white-space: nowrap; }
+
+  .direction {
+    margin: 0.55rem 0 0 calc(var(--gutter) + var(--gap));
+    padding: 0.1rem 0 0.1rem 0.85rem;
+    border-left: 2px solid var(--bloom);
+    color: var(--needle); font-size: 0.92rem;
+  }
+  .direction .what { all: unset; cursor: pointer; }
+  .direction .what:hover, .direction .what:focus-visible { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+  .direction .ms { margin-left: 0.5rem; color: color-mix(in srgb, var(--needle) 70%, var(--paper)); }
+  .direction.failed .what { color: var(--brick); }
+  .direction.note { border-left-style: dashed; border-left-color: var(--needle); }
+  .direction.money { border-left-color: var(--brass); }
+  .direction.handoff { border-left-color: var(--ink); color: var(--ink); }
+  .direction pre {
+    margin: 0.5rem 0 0.25rem; padding: 0.75rem 0.9rem; max-height: 18rem; overflow: auto;
+    background: var(--sheet); border-radius: 6px; color: var(--ink);
+    font: 0.78rem/1.45 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre-wrap;
+  }
+  .hide-directions .direction:not(.handoff) { display: none; }
+
+  .ended { margin: 2rem 0 0 calc(var(--gutter) + var(--gap)); }
+
+  .dock {
+    position: fixed; left: 0; right: 0; bottom: 0;
+    background: var(--paper-deep);
+    border-top: 1px solid color-mix(in srgb, var(--needle) 35%, transparent);
+    padding: 0.9rem 0 1rem;
+  }
+  .say { display: flex; gap: 0.6rem; align-items: center; }
+  .say input {
+    flex: 1; min-width: 0; padding: 0.7rem 0.95rem;
+    background: var(--sheet); border: 1px solid color-mix(in srgb, var(--ink) 30%, transparent); border-radius: 10px;
+    font-size: 1.05rem;
+  }
+  .options { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1.3rem; margin-top: 0.65rem; font-size: 0.9rem; color: var(--needle); }
+  .options label { display: inline-flex; align-items: center; gap: 0.4rem; cursor: pointer; }
+  .options input { accent-color: var(--berry); }
+
+  .button { border: 0; border-radius: 10px; padding: 0.7rem 1.15rem; font-weight: 700; cursor: pointer; }
+  .button.primary { background: var(--berry); color: #fff; }
+  .button.primary:hover { background: color-mix(in srgb, var(--berry) 85%, var(--ink)); }
+  .button.quiet { background: transparent; color: var(--needle); padding: 0.45rem 0.6rem; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
+  .button.quiet:hover { color: var(--ink); }
+  .button:disabled { opacity: 0.5; cursor: default; }
+
+  .mic {
+    flex: none; width: 2.9rem; height: 2.9rem; border-radius: 50%;
+    border: 1.5px solid var(--berry); background: var(--sheet); color: var(--berry); cursor: pointer;
+    display: grid; place-items: center;
+  }
+  .mic svg { width: 1.15rem; height: 1.15rem; }
+  .mic[aria-pressed="true"] { background: var(--berry); color: #fff; }
+
+  dialog#keypad {
+    width: min(27rem, 92vw); padding: 1.6rem 1.75rem 1.4rem;
+    border: 0; border-top: 6px solid var(--brass); border-radius: 12px;
+    background: var(--sheet); color: var(--ink);
+    box-shadow: 0 24px 70px color-mix(in srgb, var(--ink) 35%, transparent);
+  }
+  dialog#keypad::backdrop { background: color-mix(in srgb, var(--ink) 45%, transparent); }
+  #keypad h2 { margin: 0; font: 500 1.15rem/1.3 var(--sans); color: var(--brass-deep); }
+  #keypad .amount { margin: 0.1rem 0 0.4rem; font: 500 2.6rem/1.1 var(--serif); color: var(--ink); }
+  #keypad .assure { margin: 0 0 1.1rem; color: var(--needle); font-size: 0.95rem; }
+  #keypad label { display: block; font-size: 0.9rem; color: var(--needle); margin-bottom: 0.8rem; }
+  #keypad input {
+    display: block; width: 100%; margin-top: 0.25rem; padding: 0.6rem 0.75rem;
+    border: 1px solid color-mix(in srgb, var(--ink) 30%, transparent); border-radius: 8px; background: #fff;
+    font-size: 1.1rem; letter-spacing: 0.04em;
+  }
+  #keypad .row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.8rem; }
+  #keypad .testcards { margin: 0.2rem 0 0.9rem; font-size: 0.88rem; color: var(--needle); }
+  #keypad .testcards button { all: unset; cursor: pointer; color: var(--brass-deep); text-decoration: underline; text-underline-offset: 3px; margin-right: 0.7rem; }
+  #keypad .error { min-height: 1.3rem; margin: 0 0 0.4rem; color: var(--brick); font-size: 0.92rem; }
+  #keypad .actions { display: flex; justify-content: space-between; align-items: center; }
+  .button.pay { background: var(--brass); color: #fff; }
+  .button.pay:hover { background: var(--brass-deep); }
+
+  @media (max-width: 40rem) {
+    :root { --gutter: 0rem; --gap: 0rem; }
+    .turn { grid-template-columns: 1fr; }
+    .turn .who { text-align: left; padding: 0; }
+    .turn .who small { display: inline; margin-left: 0.4rem; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    html { scroll-behavior: smooth; }
+  }
+</style>
+</head>
+<body>
+<header class="letterhead">
+  <div>
+    <h1>The Juniper House</h1>
+    <p class="line">Front desk line, answered by June</p>
+  </div>
+  <div class="state" id="state">
+    <span id="status" role="status">Ready to call</span>
+    <button class="button quiet" id="hangup" hidden>Hang up</button>
+  </div>
+</header>
+
+<main class="script" id="script" aria-live="polite">
+  <section class="welcome" id="welcome">
+    <h2>Ring the front desk</h2>
+    <p>June answers the phone at The Juniper House. She answers questions about the hotel, books and changes rooms in the hotel's system, takes deposits on a secure keypad, and passes you to staff when she should.</p>
+    <p class="try">Speak with your microphone in Chrome, or type. Things to try: ask about parking or pets, book the suite for the coming weekend, or change booking 482913 for Maria Alvarez.</p>
+    <p class="problem" id="problem" role="alert"></p>
+    <button class="button primary" id="call">Call the hotel</button>
+  </section>
+</main>
+
+<footer class="dock" id="dock" hidden>
+  <div class="dock-inner">
+    <form class="say" id="say-form">
+      <button type="button" class="mic" id="mic" aria-pressed="false" aria-label="Speak to June" title="Speak to June">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
+      </button>
+      <input id="say" autocomplete="off" placeholder="Say something to June" aria-label="What you say to June">
+      <button class="button primary" type="submit">Say it</button>
+    </form>
+    <div class="options">
+      <label><input type="checkbox" id="bad-line"> Bad line (what I say arrives as hard to hear)</label>
+      <label><input type="checkbox" id="read-aloud" checked> Read June's replies aloud</label>
+      <label><input type="checkbox" id="show-work" checked> Show what June does</label>
+      <button type="button" class="button quiet" id="silence">Stay silent</button>
+    </div>
+  </div>
+</footer>
+
+<dialog id="keypad" aria-labelledby="keypad-title">
+  <form id="keypad-form">
+    <h2 id="keypad-title">Secure keypad</h2>
+    <p class="amount" id="keypad-amount"></p>
+    <p class="assure">June can't see or hear what you enter here. Your card goes straight to the payment gateway, and only a token comes back to her.</p>
+    <label>Card number<input id="card-number" inputmode="numeric" autocomplete="off" required></label>
+    <div class="row">
+      <label>Expiry (MM/YY)<input id="card-expiry" value="12/30" autocomplete="off" required></label>
+      <label>Security code<input id="card-cvc" value="123" inputmode="numeric" autocomplete="off" required></label>
+    </div>
+    <p class="testcards">Test cards:
+      <button type="button" data-card="4242 4242 4242 4242">approved</button>
+      <button type="button" data-card="4000 0000 0000 0002">declined</button>
+      <button type="button" data-card="4000 0000 0000 7775">slow processor</button>
+    </p>
+    <p class="error" id="keypad-error" role="alert"></p>
+    <div class="actions">
+      <button type="button" class="button quiet" id="keypad-cancel">Don't pay</button>
+      <button type="submit" class="button pay" id="pay">Pay</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const script = $("script");
+let call = null;            // the call the server started: ids, names, the gateway's address
+let events = null;          // the stream of what happens on the call
+let lastReplyMs = null;     // how long June's model took for the line about to be spoken
+let recognizer = null;
+let voice = null;
+
+// ---------------------------------------------------------------- the call
+
+async function startCall() {
+  $("call").disabled = true;
+  $("problem").textContent = "";
+  setStatus("Connecting");
+  const response = await fetch("/api/calls", { method: "POST" });
+  const body = await response.json();
+  if (!response.ok) {
+    $("problem").textContent = body.detail || "The call couldn't be connected.";
+    $("call").disabled = false;
+    setStatus("Ready to call");
+    return;
+  }
+  call = body;
+  $("welcome").remove();
+  $("dock").hidden = false;
+  $("hangup").hidden = false;
+  $("state").classList.add("live");
+  setStatus("Ringing");
+  events = new EventSource(`/api/calls/${call.call_id}/events`);
+  events.onmessage = (message) => handle(JSON.parse(message.data));
+  $("say").focus();
+}
+
+function handle(event) {
+  switch (event.type) {
+    case "busy": setStatus("June is thinking"); break;
+    case "ready": setStatus("On the line"); break;
+    case "model": lastReplyMs = event.ms; break;
+    case "agent": addTurn("june", "June", event.text); speak(event.text); break;
+    case "tool": addDirection(describe(event), event, kindOf(event)); break;
+    case "note": addNote(event.text); break;
+    case "keypad": openKeypad(event.amount); break;
+    case "keypad_closed": if ($("keypad").open) $("keypad").close(); break;
+    case "transfer":
+      addNote(`Transferred to ${event.department} at ${event.number}. Note for staff: ${event.summary}`, "handoff");
+      break;
+    case "ended": endCall(event.reason); break;
+  }
+}
+
+async function say(text, confidence = null) {
+  text = text.trim();
+  if (!text || !call) return;
+  if ($("bad-line").checked) confidence = 0.35;
+  const unclear = confidence !== null && confidence < call.unclear_below;
+  addTurn("caller", "You", text, unclear);
+  $("say").value = "";
+  await post(`/api/calls/${call.call_id}/say`, { text, confidence });
+}
+
+function endCall(reason) {
+  events?.close();
+  stopListening();
+  $("dock").hidden = true;
+  $("hangup").hidden = true;
+  $("state").classList.remove("live");
+  const transferred = reason.startsWith("transferred");
+  setStatus(transferred ? "With hotel staff" : "Call ended");
+  if (!transferred) addNote(reason === "caller hung up" ? "You hung up." : "June ended the call.", "handoff");
+  const ended = document.createElement("div");
+  ended.className = "ended";
+  const again = document.createElement("button");
+  again.className = "button primary";
+  again.textContent = "Call again";
+  again.onclick = () => location.reload();
+  ended.append(again);
+  script.append(ended);
+  scrollDown();
+}
+
+// ---------------------------------------------------------------- the script
+
+function addTurn(kind, name, text, unclear = false) {
+  const turn = document.createElement("div");
+  turn.className = `turn ${kind}`;
+  const who = document.createElement("div");
+  who.className = "who";
+  who.textContent = name;
+  if (kind === "june" && lastReplyMs !== null) {
+    const timing = document.createElement("small");
+    timing.textContent = `${(lastReplyMs / 1000).toFixed(1)} s`;
+    timing.title = "How long June's model took to reply";
+    who.append(timing);
+    lastReplyMs = null;
+  }
+  const words = document.createElement("p");
+  words.className = "words";
+  words.textContent = text;
+  if (unclear) {
+    const mark = document.createElement("span");
+    mark.className = "unclear";
+    mark.textContent = "heard unclearly";
+    words.append(mark);
+  }
+  turn.append(who, words);
+  script.append(turn);
+  scrollDown();
+}
+
+function addDirection(text, event, kind = "") {
+  const line = document.createElement("div");
+  line.className = `direction ${kind}`;
+  const what = document.createElement("button");
+  what.className = "what";
+  what.textContent = text.charAt(0).toUpperCase() + text.slice(1);
+  what.setAttribute("aria-expanded", "false");
+  const ms = document.createElement("span");
+  ms.className = "ms";
+  ms.textContent = event.ms < 1000 ? `${event.ms} ms` : `${(event.ms / 1000).toFixed(1)} s`;
+  const detail = document.createElement("pre");
+  detail.hidden = true;
+  detail.textContent = JSON.stringify({ input: event.input, result: event.result }, null, 2);
+  what.onclick = () => {
+    detail.hidden = !detail.hidden;
+    what.setAttribute("aria-expanded", String(!detail.hidden));
+  };
+  line.append(what, ms, detail);
+  script.append(line);
+  scrollDown();
+}
+
+function addNote(text, kind = "note") {
+  const line = document.createElement("div");
+  line.className = `direction ${kind}`;
+  line.textContent = text;
+  script.append(line);
+  scrollDown();
+}
+
+const plain = (code) => String(code).replaceAll("_", " ");
+
+function kindOf(event) {
+  if (event.result.error) return "failed";
+  if (event.tool === "collect_deposit") return "money";
+  if (event.tool === "hand_off_to_staff") return "handoff";
+  return "";
+}
+
+function describe({ tool, input, result }) {
+  if (result.error) {
+    const names = { create_booking: "Tried to book", collect_deposit: "Tried to take the deposit",
+                    change_reservation: "Tried to change the booking", cancel_reservation: "Tried to cancel",
+                    check_availability: "Tried to check availability", find_reservation: "Tried to find the booking",
+                    lookup_hotel_info: "Tried to look up hotel info", hand_off_to_staff: "Tried to hand off" };
+    return `${names[tool] || tool}: ${plain(result.error)}`;
+  }
+  switch (tool) {
+    case "lookup_hotel_info":
+      return `Looked up ${input.section_ids.map(plain).join(", ").replaceAll("-", " ")}`;
+    case "check_availability": {
+      const options = result.options.map((o) => `${o.name} (${o.rooms_left} left)`);
+      return `Checked availability, ${result.check_in} to ${result.check_out}: ${options.join(", ") || "nothing free"}`;
+    }
+    case "create_booking":
+      return result.status === "held_for_deposit"
+        ? `Held booking ${result.confirmation_number} until the deposit is paid`
+        : `Booked ${result.room}, confirmation ${result.confirmation_number}`;
+    case "collect_deposit":
+      if (result.status === "paid") return `Deposit of ${result.amount} paid with the ${result.card}`;
+      if (result.status === "declined") {
+        const why = result.reason === "card_declined" ? "" : ` (${plain(result.reason)})`;
+        return `Card declined${why}, ${result.attempts_left} ${result.attempts_left === 1 ? "try" : "tries"} left`;
+      }
+      return `Deposit: ${plain(result.status)}`;
+    case "find_reservation":
+      return result.found ? `Verified the caller: booking ${result.confirmation_number}` : "No booking matched those details";
+    case "change_reservation":
+      return result.quote ? `Quoted the change: new total ${result.new_total_with_tax} (${result.difference})`
+                          : `Changed booking ${result.confirmation_number}`;
+    case "cancel_reservation":
+      return result.quote ? `Quoted the cancellation: fee ${result.fee}, refund ${result.refund}`
+                          : `Cancelled booking ${result.confirmation_number}${result.refund ? `, ${result.refund}` : ""}`;
+    case "hand_off_to_staff":
+      return result.status === "transferring" ? `Handing off to ${result.to}` : `${result.department} is closed: took a message`;
+    case "end_call":
+      return "Hung up";
+    default:
+      return tool;
+  }
+}
+
+// ---------------------------------------------------------------- the secure keypad
+
+function openKeypad(amount) {
+  $("keypad-amount").textContent = amount;
+  $("pay").textContent = `Pay ${amount}`;
+  $("card-number").value = "";
+  $("keypad-error").textContent = "";
+  addNote(`Secure keypad opened for the ${amount} deposit`, "money");
+  speechSynthesis.cancel();
+  $("keypad").showModal();
+  $("card-number").focus();
+}
+
+async function payWithCard(submit) {
+  submit.preventDefault();
+  const [month, year] = $("card-expiry").value.split("/").map((part) => parseInt(part, 10));
+  $("pay").disabled = true;
+  try {
+    // Straight to the payment gateway: this page's own server never sees the card number.
+    const response = await fetch(`${call.payments_url}/v1/tokens`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ number: $("card-number").value, exp_month: month, exp_year: 2000 + (year % 100), cvc: $("card-cvc").value }),
+    });
+    const token = await response.json();
+    if (!response.ok) {
+      $("keypad-error").textContent = token.error?.message || "That card couldn't be read. Check the number.";
+      return;
+    }
+    await post(`/api/calls/${call.call_id}/card`, { token: token.id, brand: token.brand, last4: token.last4 });
+    $("keypad").close();
+  } catch {
+    $("keypad-error").textContent = "The payment gateway isn't answering. Is it running?";
+  } finally {
+    $("pay").disabled = false;
+  }
+}
+
+async function cancelKeypad() {
+  if ($("keypad").open) $("keypad").close();
+  await post(`/api/calls/${call.call_id}/card`, { cancel: true });
+}
+
+// ---------------------------------------------------------------- voice (Chrome's built-in speech)
+
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+function chooseVoice() {
+  const voices = speechSynthesis.getVoices();
+  const liked = ["Samantha", "Google US English", "Ava", "Allison"];
+  voice = liked.map((name) => voices.find((v) => v.name.includes(name))).find(Boolean)
+       || voices.find((v) => v.lang === "en-US") || null;
+}
+
+function speak(text) {
+  if (!$("read-aloud").checked || !("speechSynthesis" in window)) return;
+  const line = new SpeechSynthesisUtterance(text);
+  if (voice) line.voice = voice;
+  speechSynthesis.speak(line);
+}
+
+function listen() {
+  if (recognizer) { recognizer.stop(); return; }
+  speechSynthesis.cancel();  // talking over June stops her, as on a real line
+  recognizer = new Recognition();
+  recognizer.lang = "en-US";
+  recognizer.interimResults = true;
+  recognizer.onresult = (heard) => {
+    const result = heard.results[heard.results.length - 1];
+    $("say").value = result[0].transcript;
+    if (result.isFinal) say(result[0].transcript, result[0].confidence || null);
+  };
+  recognizer.onerror = (problem) => {
+    if (problem.error === "not-allowed") addNote("The microphone is blocked for this page. Allow it in Chrome, or type instead.");
+  };
+  recognizer.onend = stopListening;
+  recognizer.start();
+  $("mic").setAttribute("aria-pressed", "true");
+}
+
+function stopListening() {
+  recognizer = null;
+  $("mic").setAttribute("aria-pressed", "false");
+}
+
+// ---------------------------------------------------------------- small things
+
+function setStatus(text) { $("status").textContent = text; }
+function scrollDown() { window.scrollTo({ top: document.body.scrollHeight }); }
+async function post(url, body = {}) {
+  return fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+}
+
+$("call").onclick = startCall;
+$("say-form").onsubmit = (submit) => { submit.preventDefault(); say($("say").value); };
+$("silence").onclick = () => { addTurn("caller", "You", "(silence)"); post(`/api/calls/${call.call_id}/silence`); };
+$("hangup").onclick = () => { speechSynthesis.cancel(); post(`/api/calls/${call.call_id}/hangup`); };
+$("show-work").onchange = (change) => script.classList.toggle("hide-directions", !change.target.checked);
+$("read-aloud").onchange = (change) => { if (!change.target.checked) speechSynthesis.cancel(); };
+$("keypad-form").onsubmit = payWithCard;
+$("keypad").addEventListener("close", () => $("say").focus());
+$("keypad-cancel").onclick = cancelKeypad;
+$("keypad").addEventListener("cancel", (escape) => { escape.preventDefault(); cancelKeypad(); });
+document.querySelectorAll("[data-card]").forEach((button) => {
+  button.onclick = () => { $("card-number").value = button.dataset.card; $("card-number").focus(); };
+});
+if (Recognition) $("mic").onclick = listen; else $("mic").hidden = true;
+if ("speechSynthesis" in window) { chooseVoice(); speechSynthesis.onvoiceschanged = chooseVoice; }
+</script>
+</body>
+</html>

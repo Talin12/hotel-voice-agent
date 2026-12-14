@@ -3,8 +3,10 @@
 A phone agent for a fictional 20-room boutique hotel. It answers questions from the hotel's own
 knowledge base, books, changes and cancels reservations in a PMS built here, takes deposits through
 a mock payment gateway (declines and timeouts included), and hands callers to staff when it should.
-The call runs as a text loop in the terminal; the conversation engine doesn't know it isn't a phone
-line, and [Voice](#voice-what-id-swap-in) says what plugs in for real audio.
+You call it from a small browser console, by voice (Chrome's built-in speech recognition and
+voices, no keys) or by typing; the same call runs in the terminal too. The conversation engine
+doesn't know it isn't a phone line, and [Voice](#voice-what-id-swap-in) says what plugs in for
+telephony.
 
 * [Quickstart](#quickstart-under-10-minutes)
 * [Architecture](#architecture)
@@ -24,13 +26,14 @@ Needs Python 3.11+ and, for the live agent only, a model: Claude by default, or 
 
 ```bash
 make setup                 # virtualenv + dependencies (about a minute)
-make test                  # 111 tests: no API key, no running services needed
+make test                  # 115 tests: no API key, no running services needed
 make race                  # 20 callers race for the last room against a 4-process PMS, over HTTP
 
 cp .env.example .env       # add ANTHROPIC_API_KEY (or run `ant auth login`), or a free Mistral key (below)
 make seed                  # demo data for the next 30 nights; prints demo reservations and free rooms
-make up                    # terminal 1: PMS on :8001, payments on :8002 (OpenAPI docs at /docs on each)
-make call                  # terminal 2: you are the caller
+make up                    # PMS :8001, payments :8002 and the phone console on http://localhost:8000
+                           # open http://localhost:8000 and click "Call the hotel"
+make call                  # or call from a second terminal instead of the browser
 make eval                  # the scenarios below with simulated callers against the real model (a few cents)
 ```
 
@@ -40,11 +43,15 @@ free Experiment plan at console.mistral.ai and put `MISTRAL_API_KEY=...` and `LL
 in `.env`. `LLM_PROFILE=local` runs fully offline against Ollama (`ollama pull qwen3:8b`), slower
 and weaker at tool use.
 
-In the call: type as the caller. Start a line with `~` to mark it as a low-confidence transcript
-(a bad line), `/silence` to say nothing, `/hangup` to end. When the agent takes a deposit, a secure
-keypad prompt appears that the agent can't see: `4242 4242 4242 4242` is approved,
-`4000 0000 0000 0002` is declined, `4000 0000 0000 7775` answers slowly (a timeout drill). A
-scene-by-scene demo script is in [docs/demo.md](docs/demo.md).
+**In the console** (best in Chrome), press the microphone and talk, or type. June's replies are
+read aloud, and talking over her stops her, as on a real line. "Bad line" marks what you say as
+hard to hear; "Show what June does" lists each tool she used under the line that triggered it
+(click one for the raw data). When she takes a deposit, a secure keypad opens: the card goes from
+the page straight to the payment gateway, and only a token reaches the agent. Test cards:
+`4242 4242 4242 4242` is approved, `4000 0000 0000 0002` is declined, `4000 0000 0000 7775`
+answers slowly (a timeout drill). **In the terminal**, start a line with `~` for a bad line,
+`/silence` to say nothing, `/hangup` to end. A scene-by-scene demo script is in
+[docs/demo.md](docs/demo.md).
 
 `make seed` prints fixed demo reservations: **731500** (the last Juniper Suite on the coming
 weekend), **482913** Maria Alvarez (to change), **517204** James Carter (to cancel), **639058**
@@ -54,7 +61,7 @@ Priya Shah (arrives tomorrow: inside the 48-hour window, so the agent hands off)
 
 ```mermaid
 flowchart LR
-    caller([Caller]) <-->|text today, audio later| channel["Call channel<br/>terminal · tests · phone line"]
+    caller([Caller]) <-->|"voice or text"| channel["Call channel<br/>browser console · terminal · tests"]
     channel <--> engine["Agent engine<br/>turn loop · operator notes · fail-safe"]
     engine <-->|"system prompt (cached) + tools"| llm[("LLM: Claude Haiku 5.5 by default<br/>or any OpenAI-style API")]
     engine --> tools["Tools + guards"]
@@ -63,7 +70,7 @@ flowchart LR
     tools --> desk["Payment desk<br/>deposit and refund flows"]
     desk --> gateway["Mock gateway<br/>FastAPI :8002"]
     desk --> pms
-    channel -. "secure keypad: card → token, never via the model" .-> gateway
+    channel -. "secure keypad: card → token,<br/>never via the model or the agent server" .-> gateway
     tools --> handoff["Hand-off<br/>transfer if open, ticket if closed"]
     pms --- pmsdb[("SQLite<br/>pms.db")]
     gateway --- paydb[("SQLite<br/>payments.db")]
@@ -78,13 +85,14 @@ answers without a tool. Everything the model can do goes through tools, and ever
 not depend on the model behaving is enforced in the tool layer or the PMS, not the prompt.
 
 ```
-agent/        engine.py (turn loop) · tools.py (tools + guards) · deposits.py (money flows) · llm.py (Claude)
-              prompt.py + prompts/system.md.j2 · config.py · kb.py · handoff.py · session.py · cli.py
+agent/        engine.py (turn loop) · tools.py (tools + guards) · deposits.py (money flows) · llm.py (models)
+              prompt.py + prompts/system.md.j2 · config.py · kb.py · handoff.py · session.py
+              webapp.py + static/index.html (browser console) · cli.py (terminal call)
 pms/          service.py (availability, booking, holds, payments, the race) · app.py (HTTP) · schema.sql · seed.py
 payments/     service.py (tokens, charges, refunds, failure simulation) · app.py · cards.py
 properties/   juniper-house/property.yaml (agent config) · juniper-house/kb/*.md (knowledge base)
 evals/        simulated-caller scenarios against the real model
-tests/        111 tests, all offline: races, payments, tools, engine, the Claude adapter, the eval harness
+tests/        115 tests, all offline: races, payments, tools, engine, model adapters, the console, the eval harness
 ```
 
 ## The seven scenarios
@@ -435,11 +443,12 @@ async version (see below).
 **Built deeply:** the PMS's booking logic and its race (three layers, tested with threads,
 processes, overlapping stays and random concurrent traffic, plus the HTTP race demo); deposits and
 refunds including declines, timeouts, lost holds and refund failures; the tool guards; the prompt
-and per-property config structure; the fail-safe paths; 111 offline tests, including the real
+and per-property config structure; the fail-safe paths; 115 offline tests, including the real
 Anthropic SDK run against a mock transport, and simulated-caller evals for every scenario.
 
 **Stubbed or simplified, knowingly:**
-* **Audio.** Text loop only; see below for what plugs in.
+* **Telephony.** Voice runs in the browser with Chrome's speech recognition and voices; there is
+  no phone number, streaming STT/TTS or real barge-in handling. See below for what plugs in.
 * **One rate plan.** No packages, no advance-purchase rates, no length-of-stay pricing.
 * **No room assignment or housekeeping.** The PMS sells room types; assignment happens at check-in.
 * **Deposits only at booking time.** A later change reprices the stay but never takes or refunds
@@ -493,7 +502,11 @@ Cloudbeds) behind the same client interface.
 
 ### Voice: what I'd swap in
 
-The engine takes `caller_said(text, confidence)` and speaks through `Channel.say()`. For audio:
+The browser console already talks: Chrome's speech recognition supplies each final transcript with
+a confidence score (low scores trigger the same unclear-line handling), its voices read June's
+replies, and talking over her cancels them. That shows the conversation design, not production
+audio. The engine takes `caller_said(text, confidence)` and speaks through `Channel.say()`. For a
+phone line:
 telephony via Twilio Media Streams or LiveKit SIP; streaming STT (Deepgram Nova) providing interim
 results, endpointing and a confidence for each final transcript; streaming TTS (ElevenLabs Flash or
 Cartesia Sonic) with number and date normalization; a pipeline framework such as Pipecat or

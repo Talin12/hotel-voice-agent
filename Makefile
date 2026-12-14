@@ -14,7 +14,7 @@ seed: ## Fresh demo data: 30 nights of rates and inventory, demo reservations, e
 	rm -f var/payments.db var/payments.db-wal var/payments.db-shm
 	$(BIN)/python -m pms.seed
 
-up: ## Run the PMS (:8001) and the payment gateway (:8002) together
+up: ## Run the PMS (:8001), the gateway (:8002) and the phone console (http://localhost:8000)
 	$(BIN)/python scripts/serve.py
 
 call: ## Phone the agent, as text (needs `make up` running and Claude credentials)

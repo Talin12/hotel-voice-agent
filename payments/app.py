@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Header, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from .cards import SANDBOX_CARDS
@@ -52,6 +53,14 @@ def create_app(gateway: Gateway | None = None) -> FastAPI:
 
     app = FastAPI(title="Mock payment gateway", version="1.0.0", description=DESCRIPTION, lifespan=lifespan)
     app.state.gateway = gateway
+    # The phone console's secure keypad posts card details here straight from the browser, so the
+    # agent's own server only ever sees the token. Allow pages served from this machine.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origin_regex=r"http://(localhost|127\.0\.0\.1)(:\d+)?",
+        allow_methods=["POST"],
+        allow_headers=["Content-Type"],
+    )
 
     @app.exception_handler(GatewayError)
     async def gateway_error(_: Request, exc: GatewayError) -> JSONResponse:

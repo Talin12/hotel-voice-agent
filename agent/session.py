@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import secrets
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -34,6 +35,7 @@ class CallSession:
     ended: bool = False
     end_reason: str | None = None
     events: list[dict] = field(default_factory=list)
+    listener: Callable[[dict], None] | None = None  # e.g. the web console, to show events as they happen
 
     @classmethod
     def start(cls, caller_number: str | None, log_dir: Path | None = None, now: datetime | None = None) -> CallSession:
@@ -57,6 +59,8 @@ class CallSession:
         if self.log_path:
             with open(self.log_path, "a") as fh:
                 fh.write(json.dumps(entry, default=str) + "\n")
+        if self.listener:
+            self.listener(entry)
 
     def tool_calls(self, name: str | None = None) -> list[dict]:
         return [e for e in self.events if e["event"] == "tool_call" and (name is None or e["tool"] == name)]
