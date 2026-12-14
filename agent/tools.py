@@ -14,6 +14,7 @@ enforce what must not depend on the model behaving:
 * change_reservation and cancel_reservation commit only what the caller was quoted first
   (confirm=false, then confirm=true with the same details).
 * after the free-cancellation deadline, changes go to the front desk if the property says so.
+* nothing is booked, charged, changed or cancelled on a turn the speech recognizer flagged as unclear.
 
 Results are small dicts of phrases the model can say as they are: money is formatted, dates are
 spelled out, and nothing needs calculating.
@@ -252,6 +253,7 @@ class Toolbox:
         permissions = self.config.permissions
         if not permissions.can_book:
             raise ToolFailure("not_allowed", "Phone bookings aren't available here; hand off to staff.")
+        self._require_clear_line()
         if len(self.session.booked_here) >= permissions.max_rooms_per_call:
             raise ToolFailure(
                 "group_booking",
@@ -304,6 +306,7 @@ class Toolbox:
         number = _digits(args.confirmation_number)
         if number not in self.session.booked_here:
             raise ToolFailure("not_allowed", "Deposits can only be taken for a booking made on this call.")
+        self._require_clear_line()
         return self.desk.collect_deposit(number, args.amount)
 
     def find_reservation(self, args: FindInput) -> dict:
@@ -534,6 +537,15 @@ class Toolbox:
         deadline = datetime.fromisoformat(reservation["free_cancellation_until"])
         return self.config.permissions.only_before_free_cancellation_deadline and self.clock() >= deadline
 
+    def _require_clear_line(self) -> None:
+        """Nothing is booked, charged, changed or cancelled on a turn the recognizer flagged as unclear."""
+        if self.session.unclear_streak:
+            raise ToolFailure(
+                "line_unclear",
+                "The caller's last words weren't heard clearly, so this can't be done on them. Read the details "
+                "back and get a clear yes; if the line stays bad, offer to connect the caller with the front desk.",
+            )
+
     def _verified(self, confirmation_number: str) -> str:
         number = _digits(confirmation_number)
         if number not in self.session.verified:
@@ -541,6 +553,7 @@ class Toolbox:
         return number
 
     def _quoted_version(self, number: str, quote: str) -> int:
+        self._require_clear_line()
         quoted = self.session.quotes.get(number, "")
         if not quoted.startswith(f"{quote}@"):
             raise ToolFailure(

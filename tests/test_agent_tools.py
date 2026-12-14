@@ -315,3 +315,14 @@ def test_a_hand_off_takes_a_message_when_the_department_is_closed(pms, gateway, 
     assert not env.session.ended
     ticket = json.loads((tmp_path / "tickets.jsonl").read_text().splitlines()[-1])
     assert ticket["department"] == "reservations_office" and ticket["callback_number"] == "+1 707 555 0199"
+
+
+def test_nothing_is_committed_on_a_turn_that_was_heard_unclearly(env, pms):
+    env.session.unclear_streak = 1  # the recognizer flagged the caller's last turn
+    details = {"room_type": "KING", "check_in": day(7).isoformat(), "check_out": day(9).isoformat(), "adults": 2,
+               "first_name": "Karen", "last_name": "Halvorsen"}  # fmt: skip
+    assert env.run("create_booking", **details)["error"] == "line_unclear"
+    assert booked(pms, "KING", 7) == 0
+
+    env.session.unclear_streak = 0  # a clearly heard yes
+    assert env.run("create_booking", **details)["status"] == "confirmed"

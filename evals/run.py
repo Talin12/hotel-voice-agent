@@ -149,7 +149,7 @@ def run_scenario(
         "checks": checks,
         "transcript": channel.transcript,
         "model_calls": len(usage),
-        "input_tokens": sum(u.get("input_tokens", 0) for u in usage),
+        "input_tokens": sum(u.get("input_tokens", 0) + u.get("cache_creation_input_tokens", 0) for u in usage),
         "cache_read_tokens": sum(u.get("cache_read_input_tokens", 0) for u in usage),
         "output_tokens": sum(u.get("output_tokens", 0) for u in usage),
         "call_log": str(session.log_path),

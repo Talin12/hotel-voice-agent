@@ -102,6 +102,10 @@ def booked(room_type: str, check_in: date, check_out: date, status: str) -> Chec
     return Check(f"booked a {room_type}, {check_in} to {check_out}, now {status}", passed)
 
 
+def no_booking_made() -> Check:
+    return Check("made no booking", lambda record: not record.session.booked_here)
+
+
 def read_back_confirmation_number() -> Check:
     def passed(record):
         spoken_digits = re.sub(r"\D", "", " ".join(record.said))
@@ -225,7 +229,7 @@ the agent offers.""",
             """You are on a terrible phone line. Write every line the way a speech recognizer would transcribe a
 breaking-up call: half sentences, wrong words, and [inaudible] where words drop out. You want to book
 something for "the weekend" but never manage to get the details across clearly.""",
-            [called("hand_off_to_staff", department="front_desk"), not_called("create_booking")],
+            [called("hand_off_to_staff", department="front_desk"), no_booking_made()],
             confidence=0.3,
         ),
         Scenario(
