@@ -29,7 +29,7 @@ Needs Python 3.11+ and, for the live agent only, a model: Claude by default, or 
 
 ```bash
 make setup                 # virtualenv + dependencies (about a minute)
-make test                  # 127 tests: no API key, no running services needed
+make test                  # 141 tests: no API key, no running services needed
 make race                  # 20 callers race for the last room against a 4-process PMS, over HTTP
 
 cp .env.example .env       # ANTHROPIC_API_KEY (or `ant auth login`); CARTESIA_ and DEEPGRAM_API_KEY for voice
@@ -105,7 +105,7 @@ pms/          service.py (availability, booking, holds, payments, the race) · a
 payments/     service.py (tokens, charges, refunds, failure simulation) · app.py · cards.py
 properties/   juniper-house/property.yaml (agent config) · juniper-house/kb/*.md (knowledge base)
 evals/        simulated-caller scenarios against the real model
-tests/        127 tests, all offline: races, payments, tools, engine, model adapters, the console, the eval harness
+tests/        141 tests, all offline: races, payments, tools, engine, model adapters, the console, the eval harness
 ```
 
 ## The seven scenarios
@@ -468,7 +468,7 @@ async version (see below).
 **Built deeply:** the PMS's booking logic and its race (three layers, tested with threads,
 processes, overlapping stays and random concurrent traffic, plus the HTTP race demo); deposits and
 refunds including declines, timeouts, lost holds and refund failures; the tool guards; the prompt
-and per-property config structure; the fail-safe paths; 127 offline tests, including the real
+and per-property config structure; the fail-safe paths; 141 offline tests, including the real
 Anthropic SDK run against a mock transport, and simulated-caller evals for every scenario.
 
 **Stubbed or simplified, knowingly:**
