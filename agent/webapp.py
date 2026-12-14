@@ -17,6 +17,7 @@ import queue
 import threading
 import traceback
 from collections.abc import AsyncIterator, Callable
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 
@@ -31,6 +32,7 @@ from .config import PropertyConfig, load_property
 from .engine import Agent
 from .handoff import Handoff
 from .kb import KnowledgeBase
+from .listening import ListeningError, build_listening
 from .llm import LLMError, build_llm
 from .prompt import render_system_prompt
 from .session import CallSession
@@ -45,6 +47,9 @@ CALLER_ID = "+1 707 555 0199"
 class SayRequest(BaseModel):
     text: str = Field(min_length=1, max_length=1000)
     confidence: float | None = Field(default=None, ge=0, le=1, description="The speech recognizer's score.")
+    # Set when the caller talked over June: what she got out before stopping, and what was never heard.
+    heard: str | None = Field(default=None, max_length=2000)
+    unheard: str | None = Field(default=None, max_length=4000)
 
 
 class SpeechRequest(BaseModel):
@@ -67,6 +72,11 @@ class WebChannel:
     def say(self, text: str) -> None:
         self.call.emit("agent", text=text)
 
+    def stream_line(self) -> _LineEvents:
+        """A line sent to the page sentence by sentence while the model writes it."""
+        self.call.lines += 1
+        return _LineEvents(self.call, self.call.lines)
+
     def show(self, event: str) -> None:
         pass  # the page renders structured session events instead of the terminal's trace lines
 
@@ -81,6 +91,19 @@ class WebChannel:
             card = None
         self.call.emit("keypad_closed")
         return card
+
+
+class _LineEvents:
+    def __init__(self, call: CallRunner, line: int) -> None:
+        self.call, self.line, self.sent = call, line, False
+
+    def send(self, text: str) -> None:
+        self.call.emit("agent_part", line=self.line, text=text)
+        self.sent = True
+
+    def close(self) -> None:
+        if self.sent:  # a reply with no text (only a tool call) sends nothing at all
+            self.call.emit("agent_end", line=self.line)
 
 
 class CallRunner:
@@ -98,6 +121,7 @@ class CallRunner:
         self.inbox: queue.Queue[tuple] = queue.Queue()
         self.cards: queue.Queue[CapturedCard | None] = queue.Queue(maxsize=1)
         self.keypad_open = False
+        self.lines = 0  # streamed lines so far, so the page can tell them apart
         pms, payments = connect(config.services)
         self.session = CallSession.start(caller_number=CALLER_ID, log_dir=Path("var/calls"))
         self.session.listener = self._on_session_event
@@ -148,7 +172,12 @@ class CallRunner:
             self.emit("tool", tool=entry["tool"], input=entry["input"], result=entry["result"], ms=entry["ms"])
         elif event == "llm_reply":
             usage = entry.get("usage") or {}
-            self.emit("model", ms=entry["ms"], cached=usage.get("cache_read_input_tokens", 0))
+            self.emit(
+                "model",
+                ms=entry["ms"],
+                first_ms=entry.get("first_text_ms"),
+                cached=usage.get("cache_read_input_tokens", 0),
+            )
         elif event == "operator_note":
             self.emit("note", text=f"Phone system note to June: {entry['text']}")
         elif event == "automatic_handoff":
@@ -165,6 +194,7 @@ def create_app(
     connect: Callable = connect_services,
     make_llm: Callable = build_llm,
     make_voice: Callable = build_voice,
+    make_listening: Callable = build_listening,
     check_model: bool = True,
 ) -> FastAPI:
     _load_dotenv(Path(".env"))
@@ -174,6 +204,7 @@ def create_app(
     calls: dict[str, CallRunner] = {}
     model_ok = {"checked": not check_model}
     voice = make_voice(config.voice)  # None: the page speaks with the browser's own voices
+    listening = make_listening(config.listening)  # None: the page listens with the browser's own recognizer
 
     app = FastAPI(title=f"{config.property.name}: phone console", docs_url=None, redoc_url=None)
     app.state.calls = calls  # for tests and debugging
@@ -185,7 +216,7 @@ def create_app(
 
     @app.get("/", include_in_schema=False)
     def index() -> FileResponse:
-        return FileResponse(INDEX_PAGE)
+        return FileResponse(INDEX_PAGE, headers={"Cache-Control": "no-cache"})  # always check for a newer page
 
     @app.post("/api/calls", status_code=201)
     def start_call() -> dict:
@@ -206,7 +237,33 @@ def create_app(
             "payments_url": config.services.payments_url,
             "unclear_below": config.speech.low_confidence_below,
             "voice": "server" if voice else "browser",
+            "listening": {
+                "mode": "stream" if listening else "browser",
+                "barge_in": config.listening.barge_in,
+                "backchannels": config.listening.backchannels,
+                "silence_seconds": config.listening.silence_seconds,
+            },
         }
+
+    @app.get("/api/calls/{call_id}/media")
+    def media(call_id: str) -> dict:
+        """Short-lived tokens for the page's own speech and listening streams, minted side by side."""
+        find(call_id)
+        problems: list[str] = []
+
+        def mint(source, label: str) -> dict | None:
+            if source is None:
+                return None
+            try:
+                return source.stream_settings()
+            except (VoiceError, ListeningError) as exc:
+                problems.append(f"{label}: {exc}")
+                return None
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            tts = pool.submit(mint, voice, "June's voice")
+            stt = pool.submit(mint, listening, "listening")
+            return {"tts": tts.result(), "stt": stt.result(), "problems": problems}
 
     @lru_cache(maxsize=256)
     def spoken(text: str) -> bytes:
@@ -230,7 +287,7 @@ def create_app(
 
     @app.post("/api/calls/{call_id}/say", status_code=202)
     def say(call_id: str, body: SayRequest) -> dict:
-        find(call_id).inbox.put(("say", body.text.strip(), body.confidence))
+        find(call_id).inbox.put(("say", body.text.strip(), body.confidence, body.heard, body.unheard))
         return {"queued": True}
 
     @app.post("/api/calls/{call_id}/silence", status_code=202)

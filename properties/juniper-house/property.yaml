@@ -44,15 +44,32 @@ speech:
   low_confidence_below: 0.6  # transcripts scoring below this are flagged to the model as unclear
 
 voice:
-  # How June sounds in the browser console. "cartesia" is a natural neural voice, generated on the
-  # console's server so the key never reaches the page (needs CARTESIA_API_KEY in .env). Without a
-  # key, or with provider "browser", the page falls back to Chrome's built-in voices.
+  # How June sounds in the browser console. "cartesia" streams a natural neural voice straight to
+  # the page, which connects with a short-lived token minted by the console's server, so the key
+  # never leaves .env (needs CARTESIA_API_KEY). Without a key, or with provider "browser", the page
+  # falls back to Chrome's built-in voices.
   provider: cartesia
   api_key_env: CARTESIA_API_KEY
   model: sonic-3.6
-  voice_id: f786b574-daa5-4673-aa0c-cbe3e8534c02  # Katie ("conversational support"); list others with `make voices`
+  voice_id: db6b0ed5-d5d3-463d-ae85-518a07d3c2b4  # Skylar, one of Cartesia's recommended voices for Sonic 3.6
   language: en
   speed: 1.0
+
+listening:
+  # How the browser console hears the caller. "deepgram" streams the caller's echo-cancelled
+  # microphone to Deepgram's speech recognition for the whole call, so the line is always open and
+  # the caller can cut June off by talking (needs DEEPGRAM_API_KEY). "browser" uses Chrome's
+  # recognizer instead, which hears June through the speakers, so the mic is shut while she talks.
+  provider: deepgram
+  api_key_env: DEEPGRAM_API_KEY
+  model: nova-3
+  language: en
+  endpointing_ms: 300  # the pause that ends a phrase
+  utterance_end_ms: 1000  # a backup end-of-turn detector
+  barge_in: true  # talking over June stops her
+  # Said while June talks, these mean "go on", not "stop". Quoted: YAML reads a bare yes as true.
+  backchannels: ["mm", "mm-hmm", "mhm", "uh-huh", "hmm", "yeah", "yep", "yes", "okay", "ok", "right", "sure", "got it", "i see", "alright"]
+  silence_seconds: 9  # how long a quiet line waits before June checks the caller is still there
 
 services:
   pms_url: http://localhost:8001

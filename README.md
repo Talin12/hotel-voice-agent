@@ -3,11 +3,13 @@
 A phone agent for a fictional 20-room boutique hotel. It answers questions from the hotel's own
 knowledge base, books, changes and cancels reservations in a PMS built here, takes deposits through
 a mock payment gateway (declines and timeouts included), and hands callers to staff when it should.
-You call it from a small browser console, by voice or by typing: Chrome's speech recognition
-hears you, and June answers in a natural Cartesia voice (or Chrome's own voices, with no key). The
-same call runs in the terminal too. The conversation engine
-doesn't know it isn't a phone line, and [Voice](#voice-what-id-swap-in) says what plugs in for
-telephony.
+You call it from a browser console that works like a phone line: the microphone stays open for
+the whole call (Deepgram's streaming speech recognition on an echo-cancelled mic), June answers in
+a natural Cartesia voice that starts at her first sentence, and you can cut her off just by
+talking; she knows exactly which words you heard. Without those keys it falls back to Chrome's own
+recognizer and voices. The same call runs in the terminal too. The conversation engine doesn't know
+it isn't a phone line, and [Voice](#voice-how-the-console-talks-and-what-id-swap-in) explains the audio pipeline and what
+plugs in for telephony.
 
 * [Quickstart](#quickstart-under-10-minutes)
 * [Architecture](#architecture)
@@ -30,7 +32,7 @@ make setup                 # virtualenv + dependencies (about a minute)
 make test                  # 127 tests: no API key, no running services needed
 make race                  # 20 callers race for the last room against a 4-process PMS, over HTTP
 
-cp .env.example .env       # add ANTHROPIC_API_KEY (or run `ant auth login`); CARTESIA_API_KEY for June's voice
+cp .env.example .env       # ANTHROPIC_API_KEY (or `ant auth login`); CARTESIA_ and DEEPGRAM_API_KEY for voice
 make seed                  # demo data for the next 30 nights; prints demo reservations and free rooms
 make up                    # PMS :8001, payments :8002 and the phone console on http://localhost:8000
                            # open http://localhost:8000 and click "Call the hotel"
@@ -44,16 +46,20 @@ profiles: `claude` (the default), `mistral` and `local`. `LLM_PROFILE=mistral` w
 a 402). `LLM_PROFILE=local` runs free and fully offline against Ollama (`ollama pull qwen3:8b`),
 slower and weaker at tool use.
 
-**June's voice.** With `CARTESIA_API_KEY` in `.env` (a free key from play.cartesia.ai covers
-testing and a demo), June speaks with Cartesia's Sonic model; without one, Chrome's voices read
-her lines. `python scripts/voices.py` lists voices and `--hear VOICE_ID` plays one, to choose the
-`voice_id` in `property.yaml`.
+**Voice keys (optional).** `CARTESIA_API_KEY` (a free key from play.cartesia.ai covers testing
+and a demo) gives June her streamed Sonic voice; `DEEPGRAM_API_KEY` (free credit at
+console.deepgram.com, no card) keeps the line open so you can talk over her. Each falls back on
+its own: no Cartesia key means Chrome's voices; no Deepgram key means Chrome's recognizer, which
+listens only between June's lines. `make voices` lists Cartesia voices to choose the `voice_id` in
+`property.yaml`.
 
-**In the console** (best in Chrome), turn the microphone on once and talk, as on a phone: it
-stays off while June answers and listens again when she's done. Pressing it while she's talking
-cuts in; pressing it otherwise turns it off. You can also type. "Bad line" marks what you say as
-hard to hear; "Show what June does" lists each tool she used under the line that triggered it
-(click one for the raw data). When she takes a deposit, a secure keypad opens: the card goes from
+**In the console** (best in Chrome), click **Call the hotel** and talk, as on a phone. Talk over
+June and she stops, mid-word if need be; "mm-hmm" or "yeah" don't stop her, and neither does her
+own voice coming back through the speakers. Stay quiet and she checks you're still there. The
+record of the call shows exactly where she was cut off, and how long each reply took from the end
+of your turn. Mute, or type instead, from the line panel; tap June to stop her by hand. Under
+**Demo controls**, "Bad line" marks what you say as hard to hear, and "Show what June does" lists
+each tool she used under the line that triggered it (click one for the raw data). When she takes a deposit, a secure keypad opens: the card goes from
 the page straight to the payment gateway, and only a token reaches the agent. Test cards:
 `4242 4242 4242 4242` is approved, `4000 0000 0000 0002` is declined, `4000 0000 0000 7775`
 answers slowly (a timeout drill). **In the terminal**, start a line with `~` for a bad line,
@@ -94,7 +100,7 @@ not depend on the model behaving is enforced in the tool layer or the PMS, not t
 ```
 agent/        engine.py (turn loop) · tools.py (tools + guards) · deposits.py (money flows) · llm.py (models)
               prompt.py + prompts/system.md.j2 · config.py · kb.py · handoff.py · session.py
-              webapp.py + static/index.html (browser console) · voice.py (June's voice) · cli.py (terminal call)
+              webapp.py + static/index.html (browser console) · voice.py + listening.py (voice tokens) · cli.py
 pms/          service.py (availability, booking, holds, payments, the race) · app.py (HTTP) · schema.sql · seed.py
 payments/     service.py (tokens, charges, refunds, failure simulation) · app.py · cards.py
 properties/   juniper-house/property.yaml (agent config) · juniper-house/kb/*.md (knowledge base)
@@ -137,7 +143,8 @@ and its [`kb/`](properties/juniper-house/kb/). A second hotel is a second folder
 |---|---|
 | Persona | agent name, greeting, the fixed fallback line, languages (English, Spanish) |
 | Model | named profiles, chosen by `use` or `LLM_PROFILE`: `claude` (Haiku 5.5, `effort: medium`), `mistral`, `local` (Ollama); max tool rounds per turn |
-| Voice | `cartesia` (Sonic 3.6, a voice id, speed) or `browser`; used by the console |
+| Voice | `cartesia` (Sonic 3.6, streamed; a voice id, speed) or `browser`; used by the console |
+| Listening | `deepgram` (Nova-3 streaming; the pause that ends a phrase, a backup end-of-turn detector) or `browser`; whether the caller may cut June off; the backchannel words that don't; how long a silence lasts before June checks in |
 | What the AI may do on its own | book (up to 4 rooms per call), change and cancel only before the free-cancellation deadline, 3 deposit attempts, 3 verification attempts |
 | Hand-off | departments with transfer numbers and opening hours, the unclear-turn limit, the list of reasons to hand off (rendered into the prompt) |
 | Speech and services | the low-confidence threshold, PMS and gateway URLs, timeouts, the payment reconcile window |
@@ -443,9 +450,13 @@ operator notes in their own `system` role. On the chat-completions path, notes a
 caller's turn with a clear label, because not every provider accepts a mid-conversation system
 message; a caller could imitate one there.
 
-**Text instead of audio, on purpose.** The brief weights conversation design over audio plumbing,
-so the engine is transport-agnostic: it takes caller turns (with a speech-recognition confidence)
-and speaks through a channel. The terminal, the tests, the evals and a phone line are all channels.
+**Voice around the engine, not inside it.** The brief weights conversation design over audio
+plumbing, so the engine is transport-agnostic: it takes caller turns (with a speech-recognition
+confidence, and what the caller heard if they cut in) and speaks through a channel, sentence by
+sentence when the channel can stream. The terminal, the tests, the evals, the browser console and
+a phone line are all channels. Turn-taking (when a turn ends, what counts as cutting in) lives in
+the channel, because it depends on the audio; what a cut-in *means* lives in the engine, as an
+operator note.
 
 **SQLite, synchronous Python.** SQLite with WAL and `BEGIN IMMEDIATE` gives real concurrency
 guarantees across processes with zero setup, which suits a take-home that must run in ten minutes.
@@ -461,9 +472,10 @@ and per-property config structure; the fail-safe paths; 127 offline tests, inclu
 Anthropic SDK run against a mock transport, and simulated-caller evals for every scenario.
 
 **Stubbed or simplified, knowingly:**
-* **Telephony.** Voice runs in the browser: Chrome's speech recognition in, Cartesia's voice (or
-  Chrome's) out, one whole line at a time. There is no phone number and no streaming STT/TTS, and
-  cutting in is a button press rather than voice detection. See below for what plugs in.
+* **Telephony.** Voice runs in the browser, streaming both ways, but there is no phone number. Echo
+  cancellation is the browser's, and cutting in is decided from recognized words (with backchannels
+  and June's own echo filtered out) rather than a voice-activity model tuned for phone audio. See
+  below for what plugs in.
 * **One rate plan.** No packages, no advance-purchase rates, no length-of-stay pricing.
 * **No room assignment or housekeeping.** The PMS sells room types; assignment happens at check-in.
 * **Deposits only at booking time.** A later change reprices the stay but never takes or refunds
@@ -515,23 +527,45 @@ in their own `system` role.
 per-hotel config and KB loaded from a store instead of the repo; adapters per PMS (Opera, Mews,
 Cloudbeds) behind the same client interface.
 
-### Voice: what I'd swap in
+### Voice: how the console talks, and what I'd swap in
 
-The browser console already talks. Chrome's speech recognition supplies each final transcript with
-a confidence score (low scores trigger the same unclear-line handling). June's lines go to the
-console's server, which gets an MP3 from Cartesia Sonic (the key stays on the server; repeated
-lines such as the greeting are made once), and the page plays them in order, then reopens the mic.
-Without a key, Chrome's voices read her lines; if Cartesia fails mid-call, the page switches to
-Chrome's voice for the rest of that call rather than alternating. That shows the conversation
-design, not production audio. The engine takes `caller_said(text, confidence)` and speaks through `Channel.say()`. For a
-phone line:
-telephony via Twilio Media Streams or LiveKit SIP; streaming STT (Deepgram Nova) providing interim
-results, endpointing and a confidence for each final transcript; streaming TTS (ElevenLabs Flash or
-Cartesia Sonic) with number and date normalization; a pipeline framework such as Pipecat or
-LiveKit Agents to handle VAD, barge-in and audio buffering. `capture_card` becomes Twilio `<Pay>`
-(DTMF, PCI-compliant) or an SMS payment link; `transfer` becomes a warm transfer with the summary
-whispered to staff. The prompt already writes for the ear: short turns, one question at a time,
-dates and numbers spoken, confirmation numbers read in groups of three digits.
+**Speaking.** The model's reply streams from Claude, and the engine passes it to the channel a
+whole sentence at a time (the voice needs a sentence's punctuation). The page sends each sentence
+to Cartesia over one WebSocket, all of a line on one "context", so the line comes out as one
+continuous utterance, and plays the raw audio on the page's audio clock as it arrives. Measured:
+the first audio arrives about 0.2 s after a sentence is sent, and June starts about 1 to 2 s after
+the caller's turn ends (a hotel question takes two model calls: look it up, then answer; her short
+lead-in, spoken from the first call, covers the second). The page connects with a short-lived
+token minted by the console, so the Cartesia key never reaches the browser.
+
+**Listening.** The page streams the caller's echo-cancelled microphone to Deepgram (Nova-3) for
+the whole call, again with a short-lived token. Partial transcripts arrive as the caller speaks;
+the turn ends at Deepgram's end-of-phrase marker (a 300 ms pause), with an utterance-end event as
+the backup. Each turn carries the recognizer's confidence into the unclear-line handling.
+
+**Cutting in.** While June talks, the page lowers her voice the moment Deepgram hears speech, then
+decides: words that only say "go on" (configurable backchannels: mm-hmm, yeah, okay) and words
+that match what June is saying right now (her own voice coming back) don't count; anything else
+stops her at once. Because Cartesia reports when each word is spoken, the page knows exactly what
+the caller heard, and the next turn carries it to the engine, which tells the model: "they heard
+'The suite is', they did NOT hear 'free that weekend'". The record of the call shows the same
+thing, struck through. If the caller cuts in while June is still working on a reply, the rest of
+that reply is never spoken, and the caller's turn waits until the server has finished it so it
+can carry everything that went unsaid.
+
+**Fallbacks.** If the Cartesia stream fails, lines come as whole clips from the console's
+`/api/speech`, then from Chrome's voice, for the rest of the call (never alternating). Without
+Deepgram, Chrome's recognizer listens between June's lines and the caller taps June to cut in.
+
+**For a phone line**, the same logic moves server-side, because a phone call has no browser:
+Twilio Media Streams or LiveKit SIP for the audio; a pipeline framework such as Pipecat or LiveKit
+Agents for voice-activity detection, echo handling and buffering; the same Deepgram and Cartesia
+streams; and this console's turn-taking rules (endpointing, backchannels, what was heard) as the
+pipeline's interruption policy. The engine would become async, so a cut-in can also cancel a model
+call already in flight. `capture_card` becomes Twilio `<Pay>` (DTMF, PCI-compliant) or an SMS
+payment link; `transfer` becomes a warm transfer with the summary whispered to staff. The prompt
+already writes for the ear: short turns, a lead-in before a lookup, one question at a time, dates
+and numbers spoken, confirmation numbers read in groups of three digits.
 
 ## Assumptions
 

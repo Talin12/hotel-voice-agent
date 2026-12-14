@@ -1,9 +1,11 @@
-"""June's voice in the browser console: her lines turned into natural speech on the server.
+"""June's voice in the browser console: Cartesia's Sonic model.
 
-The page posts each of June's lines to the console's server, which asks Cartesia's Sonic model for
-an MP3 and passes it back, so the key never leaves .env. Without a key, or with
-`voice.provider: browser` in property.yaml, build_voice returns None and the page reads June's
-lines with Chrome's built-in voices instead.
+The page streams June's speech straight from Cartesia over a WebSocket (audio starts arriving within
+a few hundred milliseconds, with the time each word is spoken), using a short-lived token minted here,
+so the key never leaves .env. If the stream fails, the page falls back to whole clips fetched through
+the console's own /api/speech endpoint (synthesize below). Without a key, or with
+`voice.provider: browser` in property.yaml, build_voice returns None and the page reads June's lines
+with Chrome's built-in voices instead.
 """
 
 from __future__ import annotations
@@ -16,7 +18,9 @@ import httpx
 from .config import VoiceSettings
 
 CARTESIA_URL = "https://api.cartesia.ai"
+CARTESIA_STREAM_URL = "wss://api.cartesia.ai/tts/websocket"
 CARTESIA_VERSION = "2026-08-14"
+STREAM_TOKEN_SECONDS = 900  # long enough to reconnect during one call; the page asks for a new one per call
 # When property.yaml names no voice: the first match for these searches among feminine English voices.
 VOICE_SEARCHES = ["customer support", "receptionist", "friendly", "warm"]
 
@@ -60,6 +64,24 @@ class CartesiaVoice:
         if self.settings.speed != 1.0:
             body["generation_config"] = {"speed": self.settings.speed}
         return self._send("POST", "/tts/bytes", json=body).content
+
+    def access_token(self, seconds: int = STREAM_TOKEN_SECONDS) -> str:
+        """A short-lived token the page can use to stream speech itself; it can't do anything else."""
+        body = {"grants": {"tts": True}, "expires_in": seconds}
+        return self._send("POST", "/access-token", json=body).json()["token"]
+
+    def stream_settings(self) -> dict:
+        """What the page needs to open its own speech stream for one call."""
+        return {
+            "provider": "cartesia",
+            "url": CARTESIA_STREAM_URL,
+            "version": CARTESIA_VERSION,
+            "token": self.access_token(),
+            "model": self.settings.model,
+            "voice": self.voice_id,
+            "language": self.settings.language,
+            "speed": self.settings.speed,
+        }
 
     def voices(self, *, gender: str | None = "feminine", query: str | None = None) -> list[dict]:
         """Voices in Cartesia's library for the configured language (the first 100)."""

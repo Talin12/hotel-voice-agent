@@ -12,7 +12,7 @@ from agent.config import load_property
 from agent.engine import Agent
 from agent.llm import LLMError, Reply
 from agent.prompt import render_system_prompt
-from tests.fakes import ScriptedLLM, calls, says
+from tests.fakes import RecordingChannel, ScriptedLLM, StreamingLLM, calls, says
 
 
 def make_agent(env, llm, clock):
@@ -173,3 +173,59 @@ def test_a_caller_who_stays_unclear_is_handed_to_staff_without_the_model(env, cl
     assert len(llm.requests) == limit - 1
     assert env.channel.said[-1] == env.config.handoff.unclear_line
     assert env.channel.transfers[0][0] == "the front desk" and env.session.ended
+
+
+def test_when_the_caller_cuts_in_the_model_is_told_what_they_did_and_didnt_hear(env, clock):
+    llm = ScriptedLLM(says("Of course, two rooms."))
+    agent = make_agent(env, llm, clock)
+    agent.caller_said("Actually, two rooms", 0.93, heard="The suite is", unheard="free that weekend.")
+
+    note = llm.requests[0]["messages"][-1]
+    assert note["role"] == "system"
+    assert 'They heard you say: "The suite is".' in note["content"]
+    assert 'They did NOT hear: "free that weekend.".' in note["content"]
+    assert [e["event"] for e in env.session.events if e["event"] == "caller_cut_in"] == ["caller_cut_in"]
+
+
+class StreamingChannel(RecordingChannel):
+    """A channel that can take a line sentence by sentence, like the browser console."""
+
+    def __init__(self):
+        super().__init__()
+        self.lines: list[list[str]] = []
+
+    def stream_line(self):
+        channel = self
+
+        class Line:
+            def __init__(self):
+                self.parts = []
+
+            def send(self, text):
+                self.parts.append(text)
+
+            def close(self):
+                channel.lines.append(self.parts)
+
+        return Line()
+
+
+def test_a_streamed_reply_reaches_the_voice_a_whole_sentence_at_a_time(env, clock):
+    env.channel = StreamingChannel()
+    reply = "Sure. The Garden King is $490.56 for both nights, with Mr. Reyes as the guest. Shall I book it?"
+    llm = StreamingLLM(says(reply))
+    agent = make_agent(env, llm, clock)
+    agent.caller_said("Is the Garden King free?", 0.95)
+
+    assert env.channel.lines == [["Sure. ", "The Garden King is $490.56 for both nights, with Mr. Reyes as the guest. ",
+                                  "Shall I book it?"]]  # fmt: skip
+    assert env.channel.said == []  # streamed, so never said a second time as a whole line
+    assert [e["text"] for e in env.session.events if e["event"] == "agent_said"] == [reply]
+
+
+def test_a_reply_with_only_a_tool_call_streams_nothing(env, clock):
+    env.channel = StreamingChannel()
+    llm = StreamingLLM(calls("lookup_hotel_info", section_ids=["pets"]), says("Dogs are welcome."))
+    agent = make_agent(env, llm, clock)
+    agent.caller_said("Can I bring my dog?", 0.95)
+    assert env.channel.lines == [[], ["Dogs are welcome."]]

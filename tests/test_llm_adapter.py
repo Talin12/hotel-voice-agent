@@ -81,6 +81,49 @@ def test_the_request_carries_caching_effort_and_the_operator_note():
     assert reply.stop_reason == "tool_use" and reply.usage["cache_read_input_tokens"] == 3100
 
 
+def sse(*events: dict) -> bytes:
+    return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
+
+
+STREAM = sse(
+    {"type": "message_start", "message": {**RESPONSE, "content": [], "stop_reason": None,
+                                          "usage": {"input_tokens": 40, "output_tokens": 1}}},
+    {"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": "", "signature": ""}},
+    {"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "sig-abc"}},
+    {"type": "content_block_stop", "index": 0},
+    {"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}},
+    {"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "Let me "}},
+    {"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "check that."}},
+    {"type": "content_block_stop", "index": 1},
+    {"type": "content_block_start", "index": 2, "content_block": {"type": "tool_use", "id": "toolu_01",
+                                                                  "name": "lookup_hotel_info", "input": {}}},
+    {"type": "content_block_delta", "index": 2, "delta": {"type": "input_json_delta",
+                                                          "partial_json": '{"section_ids": ["pets"]}'}},
+    {"type": "content_block_stop", "index": 2},
+    {"type": "message_delta", "delta": {"stop_reason": "tool_use", "stop_sequence": None},
+     "usage": {"output_tokens": 25}},
+    {"type": "message_stop"},
+)  # fmt: skip
+
+
+def test_a_streamed_reply_hands_over_its_text_as_it_arrives_and_ends_as_the_same_reply():
+    sent = []
+
+    def handler(request):
+        sent.append(json.loads(request.content))
+        return httpx2.Response(200, content=STREAM, headers={"content-type": "text/event-stream"})
+
+    pieces = []
+    reply = adapter(handler).complete(**request_args(), on_text=pieces.append)
+    assert sent[0]["stream"] is True and sent[0]["cache_control"] == {"type": "ephemeral"}
+    assert pieces == ["Let me ", "check that."]
+    assert reply.text == "Let me check that." and reply.stop_reason == "tool_use"
+    assert reply.tool_calls == [{"type": "tool_use", "id": "toolu_01", "name": "lookup_hotel_info",
+                                 "input": {"section_ids": ["pets"]}}]  # fmt: skip
+    assert reply.content[0] == {"type": "thinking", "thinking": "", "signature": "sig-abc"}  # replayed unchanged
+    assert reply.first_text_ms is not None
+
+
 @pytest.mark.parametrize(
     ("status", "kind"),
     [(401, "auth"), (429, "rate_limited"), (400, "bad_request"), (529, "api_error")],

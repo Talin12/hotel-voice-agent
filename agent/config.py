@@ -92,6 +92,26 @@ class VoiceSettings(BaseModel):
         return self
 
 
+class ListeningSettings(BaseModel):
+    """How the browser console hears the caller, and when the caller may talk over June."""
+
+    provider: Literal["deepgram", "browser"]  # "browser": Chrome's built-in recognizer, no key needed
+    api_key_env: str | None = None
+    model: str | None = None
+    language: str = "en"
+    endpointing_ms: int = Field(default=300, ge=10, le=2000)  # the pause that ends a phrase
+    utterance_end_ms: int = Field(default=1000, ge=1000, le=5000)  # a backup end-of-turn detector
+    barge_in: bool = True  # the caller can cut June off by talking
+    backchannels: list[str] = Field(default_factory=list)  # said while June talks, these don't cut her off
+    silence_seconds: float = Field(default=9, ge=3, le=60)  # a quiet line this long gets a "still there?"
+
+    @model_validator(mode="after")
+    def _complete(self) -> ListeningSettings:
+        if self.provider == "deepgram" and not (self.api_key_env and self.model):
+            raise ValueError("deepgram listening needs api_key_env and model")
+        return self
+
+
 class ServiceSettings(BaseModel):
     pms_url: str
     payments_url: str
@@ -176,6 +196,7 @@ class PropertyConfig(BaseModel):
     llm: LLMSettings
     speech: SpeechSettings
     voice: VoiceSettings
+    listening: ListeningSettings
     services: ServiceSettings
     permissions: Permissions
     handoff: HandoffSettings

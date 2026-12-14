@@ -10,67 +10,109 @@
 <style>
   :root {
     --paper: #e9ede6;       /* sage paper */
-    --paper-deep: #dde4d9;  /* the dock */
+    --paper-deep: #dde4d9;  /* the line panel */
     --sheet: #f6f8f3;       /* fields and the keypad */
-    --ink: #22302b;         /* deep juniper green, for the caller and the page */
+    --ink: #22302b;         /* deep juniper green: the caller and the page */
     --needle: #5e6e66;      /* structure: names, notes, rules */
     --berry: #3f4e85;       /* June */
     --bloom: #c5cce3;       /* June's quiet tint: stage directions, focus */
     --brass: #9a7536;       /* money, and only money */
     --brass-deep: #7a5b27;
-    --brick: #9b3b2e;       /* problems */
+    --brick: #9b3b2e;       /* problems, hanging up */
     --serif: "Alegreya", Georgia, "Times New Roman", serif;
     --sans: "Alegreya Sans", "Gill Sans", "Helvetica Neue", Arial, sans-serif;
-    --gutter: 5.5rem;
-    --gap: 1.25rem;
+    --gutter: 5rem;
+    --gap: 1.1rem;
   }
   * { box-sizing: border-box; }
   html { font-size: 17px; }
-  body {
-    margin: 0;
-    background: var(--paper);
-    color: var(--ink);
-    font: 400 1rem/1.5 var(--sans);
-    -webkit-font-smoothing: antialiased;
-  }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 400 1rem/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
   button, input { font: inherit; color: inherit; }
   :focus-visible { outline: 3px solid var(--bloom); outline-offset: 2px; }
 
-  .letterhead, .script, .dock-inner { max-width: 46rem; margin: 0 auto; padding-left: 1.5rem; padding-right: 1.5rem; }
-
-  .letterhead {
-    display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
-    padding-top: 2.4rem; padding-bottom: 1rem;
-    border-bottom: 1px solid color-mix(in srgb, var(--needle) 40%, transparent);
+  /* Two halves: the phone line (voice first) and the written record of the call. */
+  .app { display: grid; grid-template-columns: minmax(19rem, 25rem) minmax(0, 1fr); min-height: 100vh; }
+  .line {
+    position: sticky; top: 0; height: 100vh; overflow-y: auto;
+    display: flex; flex-direction: column; gap: 1.1rem;
+    padding: 2.2rem 1.8rem 1.6rem; background: var(--paper-deep);
+    border-right: 1px solid color-mix(in srgb, var(--needle) 35%, transparent);
   }
-  .letterhead h1 { margin: 0; font: 500 2.1rem/1.1 var(--serif); letter-spacing: -0.01em; }
-  .letterhead .line { margin: 0.25rem 0 0; color: var(--needle); }
-  .state { display: flex; align-items: center; gap: 0.9rem; color: var(--needle); }
-  .state #status { font-weight: 500; }
-  .state.live #status { color: var(--berry); }
+  .letterhead h1 { margin: 0; font: 500 1.9rem/1.1 var(--serif); letter-spacing: -0.01em; }
+  .letterhead p { margin: 0.25rem 0 0; color: var(--needle); }
 
-  .script { padding-top: 1.75rem; padding-bottom: 13rem; }
+  .stage { display: flex; flex-direction: column; align-items: center; text-align: center; padding-top: 0.6rem; }
+  .orb {
+    --level: 0; --ring: var(--bloom);
+    width: 9.5rem; height: 9.5rem; border-radius: 50%; display: grid; place-items: center;
+    background: var(--sheet); border: 2px solid color-mix(in srgb, var(--needle) 40%, transparent);
+    box-shadow: 0 0 0 calc(var(--level) * 26px) color-mix(in srgb, var(--ring) 50%, transparent);
+    transition: box-shadow 90ms linear, background-color 250ms, border-color 250ms;
+    padding: 0; cursor: default;
+  }
+  .orb .initial { font: 500 3.4rem/1 var(--serif); color: var(--needle); transition: color 250ms; }
+  .orb[data-state="speaking"] { --ring: var(--berry); background: var(--berry); border-color: var(--berry); cursor: pointer; }
+  .orb[data-state="speaking"] .initial { color: #fff; }
+  .orb[data-state="listening"] { --ring: var(--ink); border-color: var(--ink); }
+  .orb[data-state="listening"] .initial { color: var(--ink); }
+  .orb[data-state="thinking"] { border-color: var(--berry); border-style: dashed; }
+  .orb[data-state="thinking"] .initial { color: var(--berry); }
+  .orb[data-state="muted"], .orb[data-state="keypad"] { border-style: dashed; opacity: 0.6; }
+  @media (prefers-reduced-motion: no-preference) {
+    .orb[data-state="thinking"] { animation: thinking 1.8s ease-in-out infinite; }
+    @keyframes thinking { 50% { box-shadow: 0 0 0 10px color-mix(in srgb, var(--bloom) 70%, transparent); } }
+  }
+  .status { margin: 1.1rem 0 0; font: 500 1.3rem/1.3 var(--serif); }
+  .caption { margin: 0.4rem 0 0; min-height: 4.5em; max-width: 21rem; font-size: 1.04rem; line-height: 1.5; color: var(--needle); }
+  .caption.june { color: var(--berry); font-family: var(--serif); font-size: 1.12rem; }
+  .caption.caller { color: var(--ink); }
+  .meta { margin: 0.2rem 0 0; color: var(--needle); font-size: 0.9rem; font-variant-numeric: tabular-nums; min-height: 1.4em; }
 
-  .welcome { padding-top: 2.5rem; max-width: 36rem; }
-  .welcome h2 { margin: 0 0 0.6rem; font: 500 1.75rem/1.2 var(--serif); }
-  .welcome p { margin: 0 0 0.9rem; color: color-mix(in srgb, var(--ink) 85%, var(--paper)); }
-  .welcome .try { color: var(--needle); }
-  .welcome .problem { color: var(--brick); }
+  .controls { display: flex; justify-content: center; gap: 0.7rem; flex-wrap: wrap; }
+  .button { border: 0; border-radius: 10px; padding: 0.7rem 1.15rem; font-weight: 700; cursor: pointer; }
+  .button.primary { background: var(--berry); color: #fff; }
+  .button.primary:hover { background: color-mix(in srgb, var(--berry) 85%, var(--ink)); }
+  .button:disabled { opacity: 0.5; cursor: default; }
+  .round { border-radius: 999px; padding: 0.6rem 1.25rem; border: 1.5px solid var(--ink); background: var(--sheet); font-weight: 700; cursor: pointer; }
+  .round[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+  .round.hang { border-color: var(--brick); color: var(--brick); }
+  .round.hang:hover { background: var(--brick); color: #fff; }
 
-  .turn { display: grid; grid-template-columns: var(--gutter) 1fr; column-gap: var(--gap); margin-top: 1.35rem; }
+  .welcome p { margin: 0 0 0.75rem; color: color-mix(in srgb, var(--ink) 85%, var(--paper)); }
+  .welcome ul { margin: 0 0 0.75rem; padding-left: 1.1rem; color: var(--needle); }
+  .problem { margin: 0; color: var(--brick); }
+  .problem:empty { display: none; }
+
+  .type { display: flex; gap: 0.5rem; }
+  .type input {
+    flex: 1; min-width: 0; padding: 0.55rem 0.8rem; background: var(--sheet);
+    border: 1px solid color-mix(in srgb, var(--ink) 30%, transparent); border-radius: 9px;
+  }
+  .type button { border: 1.5px solid var(--berry); background: transparent; color: var(--berry); border-radius: 9px; padding: 0 0.9rem; font-weight: 700; cursor: pointer; }
+  details.demo { color: var(--needle); font-size: 0.92rem; margin-top: auto; }
+  details.demo summary { cursor: pointer; }
+  details.demo label { display: flex; gap: 0.45rem; align-items: center; margin-top: 0.45rem; cursor: pointer; }
+  details.demo input { accent-color: var(--berry); }
+  .how { color: var(--needle); font-size: 0.86rem; margin: 0.5rem 0 0; }
+
+  /* The written record: a play script with stage directions. */
+  .script { padding: 2.2rem 2rem 6rem; max-width: 48rem; width: 100%; }
+  .script > h2 { margin: 0 0 0.4rem; font: 500 1.25rem/1.3 var(--serif); color: var(--needle); }
+  .script .empty { color: var(--needle); }
+  .turn { display: grid; grid-template-columns: var(--gutter) 1fr; column-gap: var(--gap); margin-top: 1.2rem; }
   .turn .who { text-align: right; color: var(--needle); padding-top: 0.25rem; line-height: 1.25; }
   .turn .who small { display: block; font-size: 0.78rem; color: color-mix(in srgb, var(--needle) 75%, var(--paper)); }
   .turn .words { margin: 0; }
   .turn.june .who { color: var(--berry); font-weight: 500; }
-  .turn.june .words { font: 400 1.32rem/1.5 var(--serif); }
-  .turn.caller .words { font-size: 1.1rem; line-height: 1.5; }
-  .turn.caller .words .unclear { color: var(--needle); font-size: 0.85rem; margin-left: 0.4rem; white-space: nowrap; }
+  .turn.june .words { font: 400 1.25rem/1.5 var(--serif); }
+  .turn.caller .words { font-size: 1.08rem; }
+  .words .tag { color: var(--needle); font: 400 0.82rem/1 var(--sans); margin-left: 0.45rem; white-space: nowrap; }
+  .words .unheard { color: color-mix(in srgb, var(--berry) 40%, var(--paper)); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--needle) 50%, transparent); }
+  .turn.unspoken .words { color: color-mix(in srgb, var(--berry) 40%, var(--paper)); }
 
   .direction {
-    margin: 0.55rem 0 0 calc(var(--gutter) + var(--gap));
-    padding: 0.1rem 0 0.1rem 0.85rem;
-    border-left: 2px solid var(--bloom);
-    color: var(--needle); font-size: 0.92rem;
+    margin: 0.5rem 0 0 calc(var(--gutter) + var(--gap)); padding: 0.1rem 0 0.1rem 0.85rem;
+    border-left: 2px solid var(--bloom); color: var(--needle); font-size: 0.9rem;
   }
   .direction .what { all: unset; cursor: pointer; }
   .direction .what:hover, .direction .what:focus-visible { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
@@ -79,55 +121,18 @@
   .direction.note { border-left-style: dashed; border-left-color: var(--needle); }
   .direction.money { border-left-color: var(--brass); }
   .direction.handoff { border-left-color: var(--ink); color: var(--ink); }
+  .direction.cut { border-left-color: var(--ink); border-left-style: dotted; color: var(--ink); }
   .direction pre {
     margin: 0.5rem 0 0.25rem; padding: 0.75rem 0.9rem; max-height: 18rem; overflow: auto;
     background: var(--sheet); border-radius: 6px; color: var(--ink);
     font: 0.78rem/1.45 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre-wrap;
   }
-  .hide-directions .direction:not(.handoff) { display: none; }
-
+  .hide-directions .direction:not(.handoff):not(.cut) { display: none; }
   .ended { margin: 2rem 0 0 calc(var(--gutter) + var(--gap)); }
-
-  .dock {
-    position: fixed; left: 0; right: 0; bottom: 0;
-    background: var(--paper-deep);
-    border-top: 1px solid color-mix(in srgb, var(--needle) 35%, transparent);
-    padding: 0.9rem 0 1rem;
-  }
-  .say { display: flex; gap: 0.6rem; align-items: center; }
-  .say input {
-    flex: 1; min-width: 0; padding: 0.7rem 0.95rem;
-    background: var(--sheet); border: 1px solid color-mix(in srgb, var(--ink) 30%, transparent); border-radius: 10px;
-    font-size: 1.05rem;
-  }
-  .options { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1.3rem; margin-top: 0.65rem; font-size: 0.9rem; color: var(--needle); }
-  .options label { display: inline-flex; align-items: center; gap: 0.4rem; cursor: pointer; }
-  .options input { accent-color: var(--berry); }
-
-  .button { border: 0; border-radius: 10px; padding: 0.7rem 1.15rem; font-weight: 700; cursor: pointer; }
-  .button.primary { background: var(--berry); color: #fff; }
-  .button.primary:hover { background: color-mix(in srgb, var(--berry) 85%, var(--ink)); }
-  .button.quiet { background: transparent; color: var(--needle); padding: 0.45rem 0.6rem; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
-  .button.quiet:hover { color: var(--ink); }
-  .button:disabled { opacity: 0.5; cursor: default; }
-
-  .mic {
-    flex: none; width: 2.9rem; height: 2.9rem; border-radius: 50%;
-    border: 1.5px solid var(--berry); background: var(--sheet); color: var(--berry); cursor: pointer;
-    display: grid; place-items: center;
-  }
-  .mic svg { width: 1.15rem; height: 1.15rem; }
-  .mic[aria-pressed="true"] { background: var(--berry); color: #fff; }
-  .mic.listening { box-shadow: 0 0 0 4px var(--bloom); }
-  @media (prefers-reduced-motion: no-preference) {
-    .mic.listening { animation: listening 1.6s ease-in-out infinite; }
-    @keyframes listening { 50% { box-shadow: 0 0 0 8px color-mix(in srgb, var(--bloom) 45%, transparent); } }
-  }
 
   dialog#keypad {
     width: min(27rem, 92vw); padding: 1.6rem 1.75rem 1.4rem;
-    border: 0; border-top: 6px solid var(--brass); border-radius: 12px;
-    background: var(--sheet); color: var(--ink);
+    border: 0; border-top: 6px solid var(--brass); border-radius: 12px; background: var(--sheet); color: var(--ink);
     box-shadow: 0 24px 70px color-mix(in srgb, var(--ink) 35%, transparent);
   }
   dialog#keypad::backdrop { background: color-mix(in srgb, var(--ink) 45%, transparent); }
@@ -145,59 +150,69 @@
   #keypad .testcards button { all: unset; cursor: pointer; color: var(--brass-deep); text-decoration: underline; text-underline-offset: 3px; margin-right: 0.7rem; }
   #keypad .error { min-height: 1.3rem; margin: 0 0 0.4rem; color: var(--brick); font-size: 0.92rem; }
   #keypad .actions { display: flex; justify-content: space-between; align-items: center; }
+  .button.quiet { background: transparent; color: var(--needle); padding: 0.45rem 0.6rem; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
   .button.pay { background: var(--brass); color: #fff; }
   .button.pay:hover { background: var(--brass-deep); }
 
-  @media (max-width: 40rem) {
+  @media (max-width: 52rem) {
+    .app { grid-template-columns: 1fr; }
+    .line { position: static; height: auto; border-right: 0; border-bottom: 1px solid color-mix(in srgb, var(--needle) 35%, transparent); }
     :root { --gutter: 0rem; --gap: 0rem; }
     .turn { grid-template-columns: 1fr; }
     .turn .who { text-align: left; padding: 0; }
     .turn .who small { display: inline; margin-left: 0.4rem; }
   }
-  @media (prefers-reduced-motion: no-preference) {
-    html { scroll-behavior: smooth; }
-  }
 </style>
 </head>
 <body>
-<header class="letterhead">
-  <div>
-    <h1>The Juniper House</h1>
-    <p class="line">Front desk line, answered by June</p>
-  </div>
-  <div class="state" id="state">
-    <span id="status" role="status">Ready to call</span>
-    <button class="button quiet" id="hangup" hidden>Hang up</button>
-  </div>
-</header>
+<div class="app">
+  <aside class="line" aria-label="The phone line">
+    <header class="letterhead">
+      <h1>The Juniper House</h1>
+      <p>Front desk line, answered by June</p>
+    </header>
 
-<main class="script" id="script" aria-live="polite">
-  <section class="welcome" id="welcome">
-    <h2>Ring the front desk</h2>
-    <p>June answers the phone at The Juniper House. She answers questions about the hotel, books and changes rooms in the hotel's system, takes deposits on a secure keypad, and passes you to staff when she should.</p>
-    <p class="try">Turn on the microphone in Chrome and talk as you would on the phone: it listens again after each of June's replies. Or type. Things to try: ask about parking or pets, book the suite for the coming weekend, or change booking 482913 for Maria Alvarez.</p>
-    <p class="problem" id="problem" role="alert"></p>
-    <button class="button primary" id="call">Call the hotel</button>
-  </section>
-</main>
-
-<footer class="dock" id="dock" hidden>
-  <div class="dock-inner">
-    <form class="say" id="say-form">
-      <button type="button" class="mic" id="mic" aria-pressed="false" aria-label="Turn the microphone on" title="Turn the microphone on">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
-      </button>
-      <input id="say" autocomplete="off" placeholder="Say something to June" aria-label="What you say to June">
-      <button class="button primary" type="submit">Say it</button>
-    </form>
-    <div class="options">
-      <label><input type="checkbox" id="bad-line"> Bad line (what I say arrives as hard to hear)</label>
-      <label><input type="checkbox" id="read-aloud" checked> Read June's replies aloud</label>
-      <label><input type="checkbox" id="show-work" checked> Show what June does</label>
-      <button type="button" class="button quiet" id="silence">Stay silent</button>
+    <div class="stage">
+      <button class="orb" id="orb" data-state="idle" aria-label="June" disabled><span class="initial" aria-hidden="true">J</span></button>
+      <p class="status" id="status" role="status">Ready to call</p>
+      <p class="caption" id="caption" aria-live="off"></p>
+      <p class="meta"><span id="timer"></span><span id="latency"></span></p>
     </div>
-  </div>
-</footer>
+
+    <div class="controls">
+      <button class="button primary" id="call">Call the hotel</button>
+      <button class="round" id="mute" aria-pressed="false" hidden>Mute</button>
+      <button class="round hang" id="hangup" hidden>Hang up</button>
+    </div>
+    <p class="problem" id="problem" role="alert"></p>
+
+    <div class="welcome" id="welcome">
+      <p>June answers the phone at The Juniper House. Talk to her as you would on a real call: the line stays open, and you can cut in while she's talking.</p>
+      <ul>
+        <li>Ask about parking, pets or breakfast.</li>
+        <li>Book the suite for the coming weekend, and pay the deposit on the secure keypad.</li>
+        <li>Change booking 482913 for Maria Alvarez.</li>
+      </ul>
+      <p class="how">Best in Chrome. Headphones give the cleanest line; on speakers, echo cancellation keeps June from hearing herself.</p>
+    </div>
+
+    <form class="type" id="say-form" hidden>
+      <input id="say" autocomplete="off" placeholder="Or type to June" aria-label="Type to June">
+      <button type="submit">Send</button>
+    </form>
+
+    <details class="demo" id="demo" hidden>
+      <summary>Demo controls</summary>
+      <label><input type="checkbox" id="bad-line"> Bad line: what I say arrives as hard to hear</label>
+      <label><input type="checkbox" id="show-work" checked> Show what June does</label>
+    </details>
+  </aside>
+
+  <main class="script" id="script" aria-live="polite">
+    <h2>The call</h2>
+    <p class="empty" id="empty">What's said, and what June does behind the scenes, appears here as the call goes.</p>
+  </main>
+</div>
 
 <dialog id="keypad" aria-labelledby="keypad-title">
   <form id="keypad-form">
@@ -223,13 +238,33 @@
 </dialog>
 
 <script>
+// A phone call in a page. The line is open the whole call: the caller's microphone streams to the
+// speech recognizer, June's voice streams back from the voice service, and the caller can cut June
+// off just by talking. The server runs the conversation (engine.py) and tells this page what June
+// says and does; this page decides when the caller has finished a turn and when they're cutting in.
 const $ = (id) => document.getElementById(id);
 const script = $("script");
-let call = null;            // the call the server started: ids, names, the gateway's address
+
+let call = null;            // what the server said about this call
 let events = null;          // the stream of what happens on the call
-let lastReplyMs = null;     // how long June's model took for the line about to be spoken
 let live = false;           // the call is connected
-let juneBusy = false;       // June is working on a reply
+let juneBusy = false;       // the server is working on a turn
+let muted = false;
+let keypadOpen = false;
+let ctx = null;             // the page's audio clock, created on the "Call" click so the browser lets it play
+let speaker = null;         // June's voice
+let ear = null;             // how the page hears the caller
+let backchannels = new Set();
+let callStartedAt = 0;
+let lastActivity = 0;       // the last time anyone spoke: the silence check counts from here
+let lastCallerVoice = 0;    // the last time the caller's voice was picked up
+let pendingCut = null;      // what June didn't get to say: sent with the caller's next turn
+let dropRestOfTurn = false; // the caller cut in mid-turn: the rest of that turn isn't spoken
+let heldTurn = null;        // a turn said while June's cut-off turn finishes on the server
+let turnSentAt = null;      // when the caller's last turn went out, for the latency readout
+let lastReplyMs = null;     // how long June's model took for the next line
+let lastLatency = null;
+let silenceTimer = null;
 
 // ---------------------------------------------------------------- the call
 
@@ -237,32 +272,66 @@ async function startCall() {
   $("call").disabled = true;
   $("problem").textContent = "";
   setStatus("Connecting");
-  const response = await fetch("/api/calls", { method: "POST" });
-  const body = await response.json();
-  if (!response.ok) {
-    $("problem").textContent = body.detail || "The call couldn't be connected.";
+  ctx = new AudioContext();
+  try {
+    const response = await fetch("/api/calls", { method: "POST" });
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.detail || "The call couldn't be connected.");
+    call = body;
+  } catch (problem) {
+    $("problem").textContent = problem.message;
     $("call").disabled = false;
     setStatus("Ready to call");
     return;
   }
-  call = body;
-  live = true;
+  backchannels = new Set(call.listening.backchannels.map(normalize));
+  const media = await fetch(`/api/calls/${call.call_id}/media`).then((r) => r.json())
+    .catch(() => ({ tts: null, stt: null, problems: ["the console didn't hand out stream settings"] }));
   $("welcome").remove();
-  $("dock").hidden = false;
-  $("hangup").hidden = false;
-  $("state").classList.add("live");
-  setStatus("Ringing");
+  $("empty").remove();
+  for (const problem of media.problems || []) addNote(`Set-up: ${problem}. Using a fallback.`);
+
+  setStatus("Opening the line");
+  speaker = new Speaker(ctx);
+  await speaker.useVoice(media.tts);
+  ear = await openEar(media.stt);
+  addNote(`Line open. ${ear.describe()} ${speaker.describe()}`);
+
+  live = true;
+  callStartedAt = lastActivity = performance.now();
+  $("call").hidden = true;
+  for (const id of ["mute", "hangup", "say-form", "demo"]) $(id).hidden = false;
+  $("orb").disabled = false;
   events = new EventSource(`/api/calls/${call.call_id}/events`);
   events.onmessage = (message) => handle(JSON.parse(message.data));
-  $("say").focus();
+  silenceTimer = setInterval(checkSilence, 500);
+  requestAnimationFrame(frame);
 }
 
 function handle(event) {
   switch (event.type) {
-    case "busy": juneBusy = true; showState(); break;
-    case "ready": juneBusy = false; showState(); maybeListen(); break;
-    case "model": lastReplyMs = event.ms; break;
-    case "agent": addTurn("june", "June", event.text); speak(event.text); break;
+    case "busy": juneBusy = true; break;
+    case "ready":
+      juneBusy = false;
+      dropRestOfTurn = false;
+      lastActivity = performance.now();
+      if (heldTurn) { const turn = heldTurn; heldTurn = null; sendTurn(turn.text, turn.confidence); }
+      ear?.maybeListen();
+      break;
+    case "model": lastReplyMs = event.first_ms ?? event.ms; break;
+    case "agent": {
+      const turn = addTurn("june", "June", event.text);
+      if (dropRestOfTurn) {  // June wrote it after the caller cut in: it's never spoken
+        turn.classList.add("unspoken");
+        tag(turn.querySelector(".words"), "not spoken: you'd cut in");
+        pendingCut = { heard: pendingCut?.heard ?? "", unheard: `${pendingCut?.unheard ?? ""} ${event.text}`.trim() };
+      } else {
+        speaker.enqueue(event.text, turn);
+      }
+      break;
+    }
+    case "agent_part": receivePart(event.line, event.text); break;
+    case "agent_end": endOfLine(event.line); break;
     case "tool": addDirection(describe(event), event, kindOf(event)); break;
     case "note": addNote(event.text); break;
     case "keypad": openKeypad(event.amount); break;
@@ -274,42 +343,105 @@ function handle(event) {
   }
 }
 
-async function say(text, confidence = null) {
+// A line June is still writing arrives a sentence at a time. Each sentence goes to her voice at
+// once, on the same stream as the rest of the line, so she starts talking at the first sentence and
+// the whole line still sounds like one breath.
+const streamed = new Map();  // the server's line number -> { turn, text, line, dropped }
+
+function receivePart(id, text) {
+  let entry = streamed.get(id);
+  if (!entry) {
+    const turn = addTurn("june", "June", "");
+    entry = { turn, text: "", line: null, dropped: dropRestOfTurn };
+    if (entry.dropped) turn.classList.add("unspoken");
+    else entry.line = speaker.open(turn);
+    streamed.set(id, entry);
+  }
+  entry.text += text;
+  if (entry.dropped || entry.line.cancelled) {
+    // Written after the caller cut in: it goes in the record, struck through, and into what they missed.
+    appendUnheard(entry.turn, text, entry.dropped);
+    pendingCut = { heard: pendingCut?.heard ?? "", unheard: `${pendingCut?.unheard ?? ""} ${text}`.trim() };
+    return;
+  }
+  entry.turn.querySelector(".words").textContent = entry.text;
+  speaker.addPart(entry.line, text);
+}
+
+function endOfLine(id) {
+  const entry = streamed.get(id);
+  if (!entry) return;
+  streamed.delete(id);
+  if (entry.dropped) tag(entry.turn.querySelector(".words"), "not spoken: you'd cut in");
+  else if (!entry.line.cancelled) speaker.close(entry.line);
+}
+
+function appendUnheard(turn, text, wholeLine) {
+  const said = turn.querySelector(".words");
+  if (wholeLine) { said.textContent += text; return; }
+  let missed = said.querySelector(".unheard");
+  if (!missed) {
+    missed = document.createElement("span");
+    missed.className = "unheard";
+    said.insertBefore(missed, said.querySelector(".tag"));
+  }
+  missed.textContent += text;
+}
+
+// What the caller said, heard by the recognizer or typed.
+function say(text, confidence = null) {
   text = text.trim();
   if (!text || !live) return;
+  if (speaker.busy) cutIn("typed");
   if ($("bad-line").checked) confidence = 0.35;
   const unclear = confidence !== null && confidence < call.unclear_below;
   addTurn("caller", "You", text, unclear);
-  $("say").value = "";
-  await sendTurn("say", { text, confidence });
+  showCaption("", "");
+  if (dropRestOfTurn && juneBusy) {
+    // The server answers turns in order and is still finishing the reply that was cut off. Hold this
+    // turn until it has, so it can go out with everything June never got to say.
+    heldTurn = { text, confidence };
+    return;
+  }
+  sendTurn(text, confidence);
 }
 
-async function staySilent() {
-  if (!live) return;
+async function sendTurn(text, confidence) {
+  const cut = pendingCut;
+  pendingCut = null;
+  juneBusy = true;
+  turnSentAt = lastActivity = performance.now();
+  const response = await post(`/api/calls/${call.call_id}/say`, {
+    text, confidence, heard: cut ? cut.heard : null, unheard: cut?.unheard || null,
+  });
+  if (!response.ok) juneBusy = false;
+}
+
+function checkSilence() {
+  // A quiet line, like on the phone: after a while June checks the caller is still there.
+  if (!live || muted || keypadOpen || juneBusy || heldTurn || speaker.busy) return;
+  if (performance.now() - lastActivity < call.listening.silence_seconds * 1000) return;
+  lastActivity = performance.now();
   addTurn("caller", "You", "(silence)");
-  await sendTurn("silence");
+  juneBusy = true;
+  post(`/api/calls/${call.call_id}/silence`);
 }
 
-async function sendTurn(kind, body = {}) {
-  stopSpeaking();   // talking over June stops her, as on a real line
-  stopListening();
-  juneBusy = true;  // until the server says she's ready again
-  showState();
-  const response = await post(`/api/calls/${call.call_id}/${kind}`, body);
-  if (!response.ok) { juneBusy = false; showState(); }
+function hangUp() {
+  speaker?.stop();
+  post(`/api/calls/${call.call_id}/hangup`);
 }
 
 function endCall(reason) {
-  events?.close();
   live = false;
-  micOn = false;
-  stopListening();
-  $("dock").hidden = true;
-  $("hangup").hidden = true;
-  $("state").classList.remove("live");
+  events?.close();
+  clearInterval(silenceTimer);
+  ear?.close();
+  for (const id of ["mute", "hangup", "say-form"]) $(id).hidden = true;
+  $("orb").disabled = true;
   const transferred = reason.startsWith("transferred");
-  setStatus(transferred ? "With hotel staff" : "Call ended");
   if (!transferred) addNote(reason === "caller hung up" ? "You hung up." : "June ended the call.", "handoff");
+  setStatus(transferred ? "With hotel staff" : "Call ended");
   const ended = document.createElement("div");
   ended.className = "ended";
   const again = document.createElement("button");
@@ -321,6 +453,743 @@ function endCall(reason) {
   scrollDown();
 }
 
+// ---------------------------------------------------------------- cutting in
+
+function words(text) {
+  return normalize(text).split(" ").filter(Boolean);
+}
+
+function normalize(text) {
+  return String(text).toLowerCase().replace(/[^a-z0-9' -]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+// Does this, said while June talks, mean "stop"? "Mm-hmm" and "yeah" mean "go on", and words that
+// match what June is saying right now are her own voice coming back through the speakers.
+function cutsIn(text) {
+  const said = words(text);
+  if (!said.length) return false;
+  if (backchannels.has(said.join(" ")) || said.every((word) => backchannels.has(word))) return false;
+  return !isEcho(said);
+}
+
+function isEcho(said) {
+  if (said.length < 3) return false;
+  const recent = speaker.recentWords();
+  const matches = said.filter((word) => recent.has(word)).length;
+  return matches / said.length >= 0.6;
+}
+
+function cutIn(how) {
+  const cut = speaker.stop();
+  speaker.duck(false);
+  if (!cut) return;
+  pendingCut = pendingCut
+    ? { heard: pendingCut.heard, unheard: `${pendingCut.unheard} ${cut.unheard}`.trim() }
+    : cut;
+  dropRestOfTurn = juneBusy;  // what this turn still has to say won't be spoken either
+  const what = { voice: "You talked over June, so she stopped", tap: "You stopped June", typed: "You typed over June, so she stopped" }[how];
+  addNote(`${what}${cut.heard ? ` after "${tail(cut.heard)}"` : " before she got a word out"}.`, "cut");
+}
+
+const hearing = {
+  speechStarted() {
+    lastCallerVoice = lastActivity = performance.now();
+    if (speaker.audible && call.listening.barge_in) speaker.duck(true);  // she notices at once, then decides
+  },
+  partial(text) {
+    if (!text) return;
+    lastCallerVoice = lastActivity = performance.now();
+    showCaption(text, "caller");
+    if (speaker.audible && call.listening.barge_in && cutsIn(text)) cutIn("voice");
+  },
+  heard(text, confidence) {
+    lastCallerVoice = lastActivity = performance.now();
+    if (speaker.audible) {
+      if (!call.listening.barge_in || !cutsIn(text)) { speaker.duck(false); return; }  // "mm-hmm", or her own echo
+      cutIn("voice");
+    } else if (isEcho(words(text))) {
+      return;  // the tail of June's last line, picked up by the microphone
+    }
+    say(text, confidence);
+  },
+};
+
+// ---------------------------------------------------------------- June's voice
+
+// Lines play in order on the page's audio clock. Audio for a line is scheduled as it streams in, so
+// June starts talking as soon as the first piece arrives; every piece is remembered with its place
+// in the line, so on a cut-in the page knows exactly which words were heard.
+class Speaker {
+  constructor(audio) {
+    this.ctx = audio;
+    this.gain = audio.createGain();
+    this.analyser = audio.createAnalyser();
+    this.analyser.fftSize = 512;
+    this.gain.connect(this.analyser).connect(audio.destination);
+    this.lines = [];
+    this.sources = [];
+    this.cursor = 0;
+    this.count = 0;
+    this.spoken = [];  // [{word, at}]: what June said lately, for the echo check
+    this.mode = "browser";
+  }
+
+  async useVoice(tts) {
+    if (tts) {
+      try {
+        this.provider = new CartesiaStream(tts, this);
+        await this.provider.open();
+        this.mode = "stream";
+        return;
+      } catch (problem) {
+        addNote(`June's streaming voice didn't connect (${problem.message}).`);
+      }
+    }
+    this.provider = call.voice === "server" ? new ClipVoice(this) : new BrowserVoice(this);
+    this.mode = call.voice === "server" ? "clips" : "browser";
+  }
+
+  describe() {
+    return { stream: "June's voice streams from Cartesia.", clips: "June's voice comes from Cartesia, a line at a time.",
+             browser: "June speaks with Chrome's built-in voice." }[this.mode];
+  }
+
+  downgrade(reason) {
+    if (this.mode === "stream" && call.voice === "server") {
+      this.provider = new ClipVoice(this);
+      this.mode = "clips";
+    } else {
+      this.provider = new BrowserVoice(this);
+      this.mode = "browser";
+    }
+    addNote(`June's voice: ${reason}. Switching to ${this.mode === "clips" ? "whole clips" : "Chrome's voice"} for the rest of the call.`);
+  }
+
+  enqueue(text, turn) {  // a whole line at once: the greeting and other fixed lines
+    const line = this.open(turn);
+    this.addPart(line, text);
+    this.close(line);
+  }
+
+  open(turn) {
+    const line = { id: `${call.call_id}-${++this.count}`, text: "", parts: [], sent: 0, closed: false, turn,
+                   words: [], segments: [], requested: false, generated: false, started: false, done: false,
+                   cancelled: false };
+    this.lines.push(line);
+    this.pump();
+    return line;
+  }
+
+  addPart(line, text) {
+    if (line.cancelled) return;
+    line.parts.push(text);
+    line.text += text;
+    const at = performance.now();
+    for (const word of words(text)) this.spoken.push({ word, at });
+    if (line.requested) this.provider.flush?.(line);
+  }
+
+  close(line) {
+    line.closed = true;
+    if (line.requested) this.provider.flush?.(line);
+    else this.pump();
+  }
+
+  pump() {
+    // One line generates at a time; the next is made while this one plays. Whole clips and Chrome's
+    // voice need the whole line, so for them a line waits until June has finished writing it.
+    if (this.lines.some((line) => line.requested && !line.generated && !line.cancelled)) return;
+    const next = this.lines.find((line) => !line.requested && !line.cancelled);
+    if (!next || (!this.provider.streams && !next.closed)) return;
+    next.requested = true;
+    this.provider.generate(next).catch((problem) => this.failed(next, problem.message));
+  }
+
+  play(line, buffer) {
+    if (line.cancelled) return;
+    const startAt = Math.max(this.ctx.currentTime + 0.03, this.cursor);
+    const source = this.ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(this.gain);
+    source.start(startAt);
+    source.onended = () => { this.sources = this.sources.filter((s) => s !== source); };
+    this.sources.push(source);
+    const offset = line.segments.reduce((sum, s) => sum + s.duration, 0);
+    line.segments.push({ startAt, offset, duration: buffer.duration });
+    this.cursor = startAt + buffer.duration;
+    if (!line.started) this.starts(line, startAt);
+  }
+
+  starts(line, startAt) {
+    line.started = true;
+    const at = performance.now() + Math.max(0, (startAt ?? this.ctx.currentTime) - this.ctx.currentTime) * 1000;
+    if (turnSentAt !== null) {
+      lastLatency = (at - turnSentAt) / 1000;
+      turnSentAt = null;
+      const small = line.turn?.querySelector(".who small");
+      if (small) {
+        small.textContent = `${lastLatency.toFixed(1)} s`;
+        small.title = "From the end of your turn to June's first sound";
+      }
+    }
+  }
+
+  generated(line) {
+    line.generated = true;
+    this.pump();
+  }
+
+  failed(line, reason) {
+    if (line.cancelled || line.done) return;
+    this.downgrade(reason);
+    if (line.started) line.generated = true;  // keep what was heard; don't repeat it in another voice
+    else { line.requested = false; line.sent = 0; }  // speak the whole line with the new voice
+    this.pump();
+  }
+
+  tick() {
+    const now = this.ctx.currentTime;
+    for (const line of this.lines) {
+      if (!line.done && line.generated && line.started && line.segments.length && now >= lineEnd(line)) line.done = true;
+      if (!line.done && line.generated && !line.started && !line.cancelled && !line.segments.length && this.mode !== "browser") line.done = true;  // nothing to play
+    }
+    if (this.lines.length && this.lines.every((line) => line.done || line.cancelled)) {
+      this.lines = [];
+      lastActivity = performance.now();
+      ear?.maybeListen();
+    }
+  }
+
+  get audible() { return this.ctx.currentTime < this.cursor - 0.01 || Boolean(this.provider?.talking); }
+  get busy() { return this.lines.length > 0 || this.audible; }
+
+  current() {
+    const now = this.ctx.currentTime;
+    return this.lines.find((line) => line.started && !line.done && !line.cancelled && (line.segments.length ? now < lineEnd(line) : true));
+  }
+
+  stop() {
+    const now = this.ctx.currentTime;
+    let heard = "";
+    const unheard = [];
+    let cutLine = null;
+    for (const line of this.lines) {
+      if (line.done || line.cancelled) continue;
+      if (line.started && !cutLine) {
+        const [said, missed] = this.split(line, now);
+        heard = said;
+        if (missed) unheard.push(missed);
+        cutLine = line;
+        markCut(line, said, missed);
+      } else {
+        unheard.push(line.text);
+        if (line.turn) { line.turn.classList.add("unspoken"); tag(line.turn.querySelector(".words"), "not spoken: you'd cut in"); }
+      }
+      line.cancelled = true;
+      this.provider.cancel?.(line);
+    }
+    for (const source of this.sources) { try { source.stop(); } catch { /* already stopped */ } }
+    this.sources = [];
+    this.cursor = now;
+    this.lines = [];
+    this.provider.silence?.();
+    if (!cutLine && !unheard.length) return null;
+    return { heard, unheard: unheard.join(" ") };
+  }
+
+  // The words of a line heard by `now`, and the rest.
+  split(line, now) {
+    if (this.mode === "browser" && line.spokenChars !== undefined) return cutAt(line.text, line.spokenChars);
+    const t = lineTime(line, now);
+    if (line.words.length) {
+      const heard = line.words.filter((w) => t >= w.start + (w.end - w.start) * 0.4);
+      return [heard.map((w) => w.word).join(" "), line.words.slice(heard.length).map((w) => w.word).join(" ")];
+    }
+    const total = line.segments.reduce((sum, s) => sum + s.duration, 0) || 1;
+    return cutAt(line.text, Math.round(line.text.length * Math.min(1, t / total)));
+  }
+
+  // June's words in the current line up to now, for the caption.
+  spokenSoFar() {
+    const line = this.current();
+    if (!line) return null;
+    if (!line.words.length || !line.segments.length) return line.text;
+    const t = lineTime(line, this.ctx.currentTime);
+    return line.words.filter((w) => w.start <= t).map((w) => w.word).join(" ");
+  }
+
+  recentWords() {
+    const now = performance.now();
+    this.spoken = this.spoken.filter((s) => now - s.at < 10000);
+    return new Set(this.spoken.map((s) => s.word));
+  }
+
+  duck(on) {
+    // Lower June's voice the moment the caller starts talking; a real cut-in then stops her.
+    this.gain.gain.setTargetAtTime(on ? 0.3 : 1, this.ctx.currentTime, 0.04);
+    clearTimeout(this.unduck);
+    if (on) this.unduck = setTimeout(() => this.duck(false), 1500);
+  }
+
+  level() {
+    const data = new Float32Array(this.analyser.fftSize);
+    this.analyser.getFloatTimeDomainData(data);
+    return Math.sqrt(data.reduce((sum, v) => sum + v * v, 0) / data.length);
+  }
+}
+
+function lineEnd(line) {
+  const last = line.segments[line.segments.length - 1];
+  return last.startAt + last.duration;
+}
+
+function lineTime(line, now) {
+  // Where in the line's own audio the page clock is, even if pieces arrived with gaps between them.
+  for (const s of line.segments) {
+    if (now < s.startAt) return s.offset;
+    if (now < s.startAt + s.duration) return s.offset + (now - s.startAt);
+  }
+  const last = line.segments[line.segments.length - 1];
+  return last ? last.offset + last.duration : 0;
+}
+
+function cutAt(text, index) {
+  if (index >= text.length) return [text, ""];
+  const space = text.lastIndexOf(" ", index);
+  const at = space > 0 ? space : 0;
+  return [text.slice(0, at).trim(), text.slice(at).trim()];
+}
+
+// Cartesia's streaming voice: one WebSocket for the call, and one context per line, fed the line a
+// sentence at a time as June writes it, so the whole line is one utterance. Audio comes back in raw
+// pieces with the time each word is spoken. The page connects with a short-lived token from the console.
+//
+// A context expires a second after its last audio. If June goes quiet mid-line (she said "One moment."
+// and the model is still writing a tool call), the rest of the line starts a fresh context rather than
+// failing, and a line that ends after its context ran dry is simply complete.
+class CartesiaStream {
+  constructor(settings, owner) {
+    this.settings = settings;
+    this.owner = owner;
+    this.contexts = new Map();  // context id -> line
+    this.rate = [44100, 48000].includes(owner.ctx.sampleRate) ? owner.ctx.sampleRate : 48000;
+  }
+
+  get streams() { return true; }
+
+  open() {
+    return new Promise((resolve, reject) => {
+      const url = new URL(this.settings.url);
+      url.searchParams.set("cartesia_version", this.settings.version);
+      url.searchParams.set("access_token", this.settings.token);
+      const socket = new WebSocket(url);
+      const timer = setTimeout(() => { socket.close(); reject(new Error("no answer from Cartesia")); }, 6000);
+      socket.onopen = () => { clearTimeout(timer); this.socket = socket; resolve(); };
+      socket.onerror = () => { clearTimeout(timer); reject(new Error("couldn't connect to Cartesia")); };
+      socket.onmessage = (message) => this.receive(JSON.parse(message.data));
+      socket.onclose = () => {
+        if (this.socket !== socket) return;
+        this.socket = null;  // idle for 5 minutes, or a network drop: the next line reconnects
+        const lines = new Set(this.contexts.values());
+        this.contexts.clear();
+        for (const line of lines) if (!line.generated) this.owner.failed(line, "the stream dropped");
+      };
+    });
+  }
+
+  async generate(line) {
+    if (!this.socket) await this.open();
+    line.context = null;
+    line.contextCount = 0;
+    this.flush(line);
+  }
+
+  // Send what's new in the line; the last part goes with continue: false, which marks the line complete.
+  flush(line) {
+    if (!this.socket || !line.requested || line.finished || line.cancelled || line.context === undefined) return;
+    while (line.sent < line.parts.length) {
+      const last = line.closed && line.sent === line.parts.length - 1;
+      if (!line.context || this.ranDry(line)) this.newContext(line);
+      this.send(line, line.parts[line.sent], !last);
+      line.sent += 1;
+      if (last) { line.finished = true; this.watch(line); }
+    }
+    if (line.closed && !line.finished) {
+      line.finished = true;
+      if (line.context && !this.ranDry(line)) { this.send(line, "", false); this.watch(line); }
+      else this.complete(line);  // all its audio has already arrived
+    }
+  }
+
+  ranDry(line) {
+    return line.contextHadAudio && performance.now() - line.lastChunkAt > 700;
+  }
+
+  newContext(line) {
+    line.context = `${line.id}-${++line.contextCount}`;
+    line.contextHadAudio = false;
+    line.leftover = new Uint8Array(0);
+    line.contextOffset = line.segments.reduce((sum, s) => sum + s.duration, 0);  // where its audio starts in the line
+    this.contexts.set(line.context, line);
+  }
+
+  send(line, transcript, more) {
+    const request = {
+      model_id: this.settings.model, transcript, voice: this.settings.voice,
+      language: this.settings.language, context_id: line.context, continue: more, add_timestamps: true,
+      output_format: { container: "raw", encoding: "pcm_f32le", sample_rate: this.rate },
+    };
+    if (this.settings.speed !== 1) request.generation_config = { speed: this.settings.speed };
+    this.socket.send(JSON.stringify(request));
+  }
+
+  watch(line) {
+    clearTimeout(line.watchdog);
+    line.watchdog = setTimeout(() => this.complete(line), 5000);  // never wait forever for "done"
+  }
+
+  complete(line) {
+    clearTimeout(line.watchdog);
+    if (line.generated) return;
+    for (const [id, owner] of this.contexts) if (owner === line) this.contexts.delete(id);
+    this.owner.generated(line);
+  }
+
+  cancel(line) {
+    clearTimeout(line.watchdog);
+    for (const [id, owner] of this.contexts) {
+      if (owner !== line) continue;
+      if (this.socket) this.socket.send(JSON.stringify({ context_id: id, cancel: true }));
+      this.contexts.delete(id);  // anything still arriving for it is dropped
+    }
+  }
+
+  receive(message) {
+    const line = this.contexts.get(message.context_id);
+    if (!line || line.cancelled) return;
+    const current = message.context_id === line.context;
+    if (message.type === "chunk" && message.data) {
+      line.lastChunkAt = performance.now();
+      if (current) line.contextHadAudio = true;
+      const buffer = this.decode(line, message.data);
+      if (buffer) this.owner.play(line, buffer);
+    } else if (message.type === "timestamps") {
+      const t = message.word_timestamps;
+      const offset = current ? line.contextOffset : 0;
+      t.words.forEach((word, i) => line.words.push({ word, start: t.start[i] + offset, end: t.end[i] + offset }));
+    } else if (message.type === "error") {
+      if (current && !line.started) {
+        this.cancel(line);
+        this.owner.failed(line, message.message || message.title || "Cartesia reported an error");
+      } else {
+        this.contexts.delete(message.context_id);  // e.g. an input that reached an expired context
+        if (current && line.finished) this.complete(line);
+      }
+      return;
+    }
+    if (message.done && current && line.finished) this.complete(line);
+  }
+
+  decode(line, base64) {
+    const piece = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    const bytes = new Uint8Array(line.leftover.length + piece.length);
+    bytes.set(line.leftover);
+    bytes.set(piece, line.leftover.length);
+    const usable = bytes.length - (bytes.length % 4);  // 4 bytes a sample: keep a split sample for the next piece
+    line.leftover = bytes.slice(usable);
+    if (!usable) return null;
+    const samples = new Float32Array(bytes.buffer.slice(0, usable));
+    const buffer = this.owner.ctx.createBuffer(1, samples.length, this.rate);
+    buffer.copyToChannel(samples, 0);
+    return buffer;
+  }
+}
+
+// Whole clips from the console's /api/speech, if the stream can't be used.
+class ClipVoice {
+  constructor(owner) { this.owner = owner; }
+
+  async generate(line) {
+    const response = await post("/api/speech", { text: line.text });
+    if (!response.ok) {
+      const problem = await response.json().catch(() => ({}));
+      throw new Error(problem.detail || `the voice service answered ${response.status}`);
+    }
+    const audio = await this.owner.ctx.decodeAudioData(await response.arrayBuffer());
+    if (line.cancelled) return;
+    this.owner.play(line, audio);
+    this.owner.generated(line);
+  }
+}
+
+// Chrome's own voice, the last resort: one voice, picked once, kept for the whole call.
+class BrowserVoice {
+  constructor(owner) { this.owner = owner; this.talking = false; }
+
+  async generate(line) {
+    await voicesLoaded;
+    if (line.cancelled || !("speechSynthesis" in window)) { this.owner.generated(line); line.done = true; return; }
+    const utterance = new SpeechSynthesisUtterance(line.text);
+    utterance.lang = "en-US";
+    utterance.voice = browserVoice;
+    line.spokenChars = 0;
+    utterance.onstart = () => { this.talking = true; this.owner.starts(line, null); };
+    utterance.onboundary = (event) => { line.spokenChars = event.charIndex; };
+    utterance.onend = utterance.onerror = () => {
+      if (this.utterance !== utterance) return;
+      this.talking = false;
+      line.done = true;
+      this.owner.generated(line);
+    };
+    this.utterance = utterance;  // held, so its "end" event isn't lost to garbage collection
+    speechSynthesis.speak(utterance);
+  }
+
+  silence() {
+    this.utterance = null;
+    this.talking = false;
+    // Only when something is playing: after a cancel() with nothing to stop, Chrome skips the next line.
+    if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
+  }
+}
+
+let browserVoice = null;
+const voicesLoaded = new Promise((resolve) => {
+  if (!("speechSynthesis" in window)) return resolve();
+  const pick = () => {
+    const voices = speechSynthesis.getVoices();
+    if (!voices.length) return;
+    browserVoice ||= chooseBrowserVoice(voices);
+    resolve();
+  };
+  speechSynthesis.addEventListener("voiceschanged", pick);
+  pick();
+  setTimeout(resolve, 2000);
+});
+
+function chooseBrowserVoice(voices) {
+  // A voice on the computer itself: Chrome's online voices can drop out mid-call and fall back to another.
+  const local = voices.filter((v) => v.localService && v.lang.startsWith("en"));
+  const preferred = ["Samantha", "Ava", "Allison", "Susan", "Karen", "Moira", "Tessa", "Veena", "Serena", "Fiona"];
+  return preferred.map((name) => local.find((v) => v.name.startsWith(name))).find(Boolean)
+      || local.find((v) => v.default) || local[0] || null;
+}
+
+// ---------------------------------------------------------------- hearing the caller
+
+async function openEar(stt) {
+  if (stt) {
+    try {
+      const deepgram = new DeepgramEar(stt);
+      await deepgram.start();
+      return deepgram;
+    } catch (problem) {
+      addNote(`Streaming listening didn't start (${problem.message}).`);
+    }
+  }
+  return new ChromeEar();
+}
+
+// Deepgram's streaming recognizer, fed the browser's echo-cancelled microphone for the whole call.
+class DeepgramEar {
+  constructor(settings) {
+    this.settings = settings;
+    this.finals = [];
+    this.confidences = [];
+    this.paused = false;
+  }
+
+  describe() { return "Listening with Deepgram the whole call: talk over June to cut in."; }
+
+  async start() {
+    this.stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+    }).catch((problem) => {
+      throw new Error(problem.name === "NotAllowedError" ? "the microphone is blocked for this page" : "no microphone");
+    });
+    this.analyser = ctx.createAnalyser();
+    this.analyser.fftSize = 512;
+    ctx.createMediaStreamSource(this.stream).connect(this.analyser);
+    this.socket = await connectDeepgram(this.settings);
+    this.socket.onmessage = (message) => this.receive(JSON.parse(message.data));
+    this.socket.onclose = () => { if (!this.closing) this.lost(); };
+    this.recorder = new MediaRecorder(this.stream, { mimeType: "audio/webm;codecs=opus" });
+    this.recorder.ondataavailable = (event) => {
+      if (event.data.size && this.socket?.readyState === WebSocket.OPEN) this.socket.send(event.data);
+    };
+    this.recorder.start(100);  // a piece every 100 ms: early enough to notice a cut-in
+    this.keepAlive = setInterval(() => {
+      if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify({ type: "KeepAlive" }));
+    }, 4000);
+  }
+
+  receive(message) {
+    if (this.paused) return;
+    if (message.type === "SpeechStarted") return hearing.speechStarted();
+    if (message.type === "UtteranceEnd") { if (message.last_word_end !== -1) this.flush(); return; }
+    if (message.type !== "Results") return;
+    const best = message.channel?.alternatives?.[0];
+    const text = (best?.transcript || "").trim();
+    if (message.is_final) {
+      if (text) { this.finals.push(text); this.confidences.push(best.confidence); }
+      if (this.finals.length) hearing.partial(this.finals.join(" "));
+      if (message.speech_final) this.flush();  // a pause long enough to end the turn
+    } else if (text) {
+      hearing.partial([...this.finals, text].join(" "));
+    }
+  }
+
+  flush() {
+    if (!this.finals.length) return;
+    const text = this.finals.join(" ");
+    const confidence = this.confidences.reduce((sum, c) => sum + c, 0) / this.confidences.length;
+    this.finals = [];
+    this.confidences = [];
+    hearing.heard(text, confidence);
+  }
+
+  async lost() {
+    // Dropped (network, idle): reconnect once with a fresh token, else fall back to Chrome's recognizer.
+    try {
+      const media = await fetch(`/api/calls/${call.call_id}/media`).then((r) => r.json());
+      if (!media.stt) throw new Error("no listening settings");
+      this.socket = await connectDeepgram(media.stt);
+      this.socket.onmessage = (message) => this.receive(JSON.parse(message.data));
+      this.socket.onclose = () => { if (!this.closing) this.lost(); };
+    } catch {
+      this.close();
+      ear = new ChromeEar();
+      addNote("The listening stream dropped. Switching to Chrome's recognizer: the mic now stays shut while June talks.");
+      ear.maybeListen();
+    }
+  }
+
+  maybeListen() {}
+
+  pause() { this.paused = true; this.finals = []; this.confidences = []; if (this.recorder?.state === "recording") this.recorder.pause(); }
+  resume() { this.paused = false; if (this.recorder?.state === "paused") this.recorder.resume(); }
+
+  level() {
+    if (!this.analyser || this.paused) return 0;
+    const data = new Float32Array(this.analyser.fftSize);
+    this.analyser.getFloatTimeDomainData(data);
+    return Math.sqrt(data.reduce((sum, v) => sum + v * v, 0) / data.length);
+  }
+
+  close() {
+    this.closing = true;
+    clearInterval(this.keepAlive);
+    try { if (this.recorder && this.recorder.state !== "inactive") this.recorder.stop(); } catch { /* already stopped */ }
+    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify({ type: "CloseStream" }));
+    this.stream?.getTracks().forEach((track) => track.stop());
+  }
+}
+
+function connectDeepgram(settings) {
+  // A browser can't set headers on a WebSocket, so the token rides in the subprotocol.
+  const attempt = (protocols) => new Promise((resolve, reject) => {
+    const socket = new WebSocket(settings.url, protocols);
+    const timer = setTimeout(() => { socket.close(); reject(new Error("no answer from Deepgram")); }, 6000);
+    socket.onopen = () => { clearTimeout(timer); resolve(socket); };
+    socket.onerror = () => { clearTimeout(timer); reject(new Error("Deepgram refused the connection")); };
+  });
+  return attempt(["bearer", settings.token]).catch(() => attempt(["token", settings.token]));
+}
+
+// Chrome's built-in recognizer, the fallback. It listens to the raw microphone, so it would hear June
+// through the speakers: it listens only while she's quiet, and the caller taps June to cut in.
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+class ChromeEar {
+  constructor() {
+    this.paused = false;
+    this.recognizer = null;
+    this.quickEnds = 0;
+    if (!Recognition) addNote("This browser has no speech recognition: type to June instead.");
+  }
+
+  describe() {
+    return Recognition ? "Listening with Chrome's recognizer between June's lines: tap June to cut in." : "Typing only.";
+  }
+
+  maybeListen() {
+    if (!Recognition || this.paused || this.recognizer || !live || juneBusy || heldTurn || speaker?.busy || keypadOpen) return;
+    const started = Date.now();
+    let heardSomething = false;
+    const recognizer = new Recognition();
+    recognizer.lang = "en-US";
+    recognizer.interimResults = true;
+    recognizer.onresult = (event) => {
+      const result = event.results[event.results.length - 1];
+      hearing.partial(result[0].transcript);
+      if (result.isFinal && !heardSomething) {
+        heardSomething = true;
+        recognizer.abort();
+        hearing.heard(result[0].transcript, result[0].confidence || null);
+      }
+    };
+    recognizer.onerror = (problem) => {
+      if (problem.error === "not-allowed") { this.paused = true; addNote("The microphone is blocked for this page. Allow it in Chrome's address bar, or type."); }
+    };
+    recognizer.onend = () => {
+      this.recognizer = null;
+      this.quickEnds = !heardSomething && Date.now() - started < 1000 ? this.quickEnds + 1 : 0;
+      if (this.quickEnds >= 3) { this.paused = true; addNote("The microphone keeps stopping. Type to June instead."); return; }
+      this.maybeListen();
+    };
+    this.recognizer = recognizer;
+    recognizer.start();
+  }
+
+  pause() { this.paused = true; this.recognizer?.abort(); }
+  resume() { this.paused = false; this.maybeListen(); }
+  level() { return 0; }
+  close() { this.paused = true; this.recognizer?.abort(); }
+}
+
+// ---------------------------------------------------------------- the line panel
+
+function frame() {
+  if (!speaker) return;
+  speaker.tick();
+  const now = performance.now();
+  const state = !live ? "idle" : muted ? "muted" : keypadOpen ? "keypad" : speaker.busy ? "speaking" : juneBusy ? "thinking" : "listening";
+  const orb = $("orb");
+  orb.dataset.state = state;
+  const level = state === "speaking" ? speaker.level() : state === "listening" ? (ear?.level() ?? 0) : 0;
+  orb.style.setProperty("--level", Math.min(1, level * 5).toFixed(3));
+  orb.setAttribute("aria-label", state === "speaking" ? "June is speaking: press to stop her" : "June");
+  const callerTalking = now - lastCallerVoice < 800;
+  setStatus({ idle: $("status").textContent, muted: "Muted", keypad: "On the secure keypad",
+              speaking: "June is speaking", thinking: "June is thinking",
+              listening: callerTalking ? "Listening to you" : "Listening" }[state]);
+  if (state === "speaking") {
+    const said = speaker.spokenSoFar();
+    if (said !== null) showCaption(said, "june");
+  } else if (state !== "listening" || now - lastCallerVoice > 2500) {
+    if ($("caption").classList.contains("june") || now - lastCallerVoice > 2500) showCaption("", "");
+  }
+  if (live) {
+    const seconds = Math.floor((now - callStartedAt) / 1000);
+    $("timer").textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+    $("latency").textContent = lastLatency !== null ? ` · June answered in ${lastLatency.toFixed(1)} s` : "";
+  }
+  if (live || speaker.busy) requestAnimationFrame(frame);
+}
+
+function showCaption(text, who) {
+  const caption = $("caption");
+  caption.textContent = text;
+  caption.className = `caption ${who}`;
+}
+
+function toggleMute() {
+  muted = !muted;
+  $("mute").setAttribute("aria-pressed", String(muted));
+  $("mute").textContent = muted ? "Unmute" : "Mute";
+  if (muted) ear.pause(); else { ear.resume(); lastActivity = performance.now(); }
+}
+
 // ---------------------------------------------------------------- the script
 
 function addTurn(kind, name, text, unclear = false) {
@@ -329,25 +1198,37 @@ function addTurn(kind, name, text, unclear = false) {
   const who = document.createElement("div");
   who.className = "who";
   who.textContent = name;
-  if (kind === "june" && lastReplyMs !== null) {
-    const timing = document.createElement("small");
-    timing.textContent = `${(lastReplyMs / 1000).toFixed(1)} s`;
-    timing.title = "How long June's model took to reply";
-    who.append(timing);
-    lastReplyMs = null;
-  }
-  const words = document.createElement("p");
-  words.className = "words";
-  words.textContent = text;
-  if (unclear) {
-    const mark = document.createElement("span");
-    mark.className = "unclear";
-    mark.textContent = "heard unclearly";
-    words.append(mark);
-  }
-  turn.append(who, words);
+  if (kind === "june") who.append(document.createElement("small"));  // filled when she starts speaking
+  const said = document.createElement("p");
+  said.className = "words";
+  said.textContent = text;
+  if (unclear) tag(said, "heard unclearly");
+  turn.append(who, said);
   script.append(turn);
   scrollDown();
+  return turn;
+}
+
+function tag(element, text) {
+  if (!element || element.querySelector(".tag")) return;
+  const mark = document.createElement("span");
+  mark.className = "tag";
+  mark.textContent = text;
+  element.append(mark);
+}
+
+function markCut(line, heard, unheard) {
+  // The record shows exactly where June was cut off.
+  const said = line.turn?.querySelector(".words");
+  if (!said) return;
+  said.textContent = heard ? `${heard} ` : "";
+  if (unheard) {
+    const missed = document.createElement("span");
+    missed.className = "unheard";
+    missed.textContent = unheard;
+    said.append(missed);
+  }
+  tag(said, "cut off");
 }
 
 function addDirection(text, event, kind = "") {
@@ -381,6 +1262,7 @@ function addNote(text, kind = "note") {
 }
 
 const plain = (code) => String(code).replaceAll("_", " ");
+const tail = (text) => { const w = text.split(" "); return (w.length > 6 ? "..." : "") + w.slice(-6).join(" "); };
 
 function kindOf(event) {
   if (event.result.error) return "failed";
@@ -440,9 +1322,16 @@ function openKeypad(amount) {
   $("card-number").value = "";
   $("keypad-error").textContent = "";
   addNote(`Secure keypad opened for the ${amount} deposit`, "money");
-  stopListening();
+  keypadOpen = true;
+  ear.pause();  // nothing said while typing a card number goes to the recognizer
   $("keypad").showModal();
   $("card-number").focus();
+}
+
+function keypadClosed() {
+  keypadOpen = false;
+  if (!muted) ear?.resume();
+  lastActivity = performance.now();
 }
 
 async function payWithCard(submit) {
@@ -475,192 +1364,27 @@ async function cancelKeypad() {
   await post(`/api/calls/${call.call_id}/card`, { cancel: true });
 }
 
-// ---------------------------------------------------------------- voice
-
-// Talking to June works like a phone call. Once the mic is on it stays on: it listens, sends what
-// you said, stays shut while June answers (so it can't hear her), and listens again when she's done.
-const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-const player = new Audio();
-let micOn = false;        // the caller turned the mic on for the call
-let recognizer = null;    // listening right now
-let speaking = false;     // one of June's lines is playing
-let lines = [];           // June's lines waiting their turn, each with its audio on the way
-let cutOff = 0;           // bumped when June is interrupted, so what was queued is dropped
-let quickEnds = 0;        // listening that stopped at once with nothing heard, in a row
-let browserVoice = null;  // Chrome's voice, used when the server has none: picked once per page
-let utterance = null;     // the line Chrome is reading; held so its "end" event isn't lost to garbage collection
-
-function speak(text) {
-  if (!$("read-aloud").checked) return;
-  // Ask for the audio now, so it's ready by the time the line before it ends.
-  lines.push({ text, audio: call.voice === "server" ? naturalVoice(text) : null });
-  if (!speaking) playNext();
-}
-
-async function playNext() {
-  const line = lines.shift();
-  speaking = Boolean(line);
-  showState();
-  if (!line) return maybeListen();
-  const turn = cutOff;
-  let moved = false;
-  const next = () => { if (!moved && turn === cutOff) { moved = true; playNext(); } };
-  const audio = await line.audio;
-  if (turn !== cutOff) return;
-  if (audio && call.voice === "server") {
-    URL.revokeObjectURL(player.src);
-    player.src = URL.createObjectURL(audio);
-    player.onended = next;
-    player.onerror = next;
-    player.play().catch(next);
-    return;
-  }
-  await voicesLoaded;
-  if (turn !== cutOff) return;
-  if (!("speechSynthesis" in window)) return next();
-  utterance = new SpeechSynthesisUtterance(line.text);
-  utterance.lang = "en-US";
-  utterance.voice = browserVoice;
-  utterance.onend = next;
-  utterance.onerror = next;
-  speechSynthesis.speak(utterance);
-}
-
-async function naturalVoice(text) {
-  try {
-    const response = await post("/api/speech", { text });
-    if (!response.ok) {
-      const problem = await response.json().catch(() => ({}));
-      throw new Error(problem.detail || `the voice service answered ${response.status}`);
-    }
-    return await response.blob();
-  } catch (problem) {
-    if (call.voice === "server") {
-      call.voice = "browser";  // one voice for the rest of the call, never back and forth
-      addNote(`June's natural voice isn't working (${problem.message}), so Chrome's voice reads the rest of this call.`);
-    }
-    return null;
-  }
-}
-
-function stopSpeaking() {
-  cutOff += 1;
-  lines = [];
-  speaking = false;
-  player.pause();
-  // Only when something is playing or queued: after a cancel() with nothing to stop, Chrome
-  // silently skips the next line it is given.
-  if ("speechSynthesis" in window && (speechSynthesis.speaking || speechSynthesis.pending)) speechSynthesis.cancel();
-}
-
-const voicesLoaded = new Promise((resolve) => {
-  if (!("speechSynthesis" in window)) return resolve();
-  const pick = () => {
-    const voices = speechSynthesis.getVoices();
-    if (!voices.length) return;
-    browserVoice ||= chooseBrowserVoice(voices);
-    resolve();
-  };
-  speechSynthesis.addEventListener("voiceschanged", pick);
-  pick();
-  setTimeout(resolve, 2000);  // the default voice rather than none, if the list never arrives
-});
-
-function chooseBrowserVoice(voices) {
-  // A voice on the computer itself: Chrome's online voices can drop out mid-call and fall back to another.
-  const local = voices.filter((v) => v.localService && v.lang.startsWith("en"));
-  const preferred = ["Samantha", "Ava", "Allison", "Susan", "Karen", "Moira", "Tessa", "Veena", "Serena", "Fiona"];
-  return preferred.map((name) => local.find((v) => v.name.startsWith(name))).find(Boolean)
-      || local.find((v) => v.default) || local[0] || null;
-}
-
-function toggleMic() {
-  if (!micOn) {
-    micOn = true;    // listens as soon as June has finished what she's saying
-  } else if (speaking) {
-    stopSpeaking();  // a press while June talks cuts in
-  } else {
-    micOn = false;
-    stopListening();
-  }
-  showState();
-  maybeListen();
-}
-
-function maybeListen() {
-  if (micOn && live && !recognizer && !juneBusy && !speaking && !$("keypad").open) listen();
-}
-
-function listen() {
-  const started = Date.now();
-  let heard = false;
-  recognizer = new Recognition();
-  recognizer.lang = "en-US";
-  recognizer.interimResults = true;
-  recognizer.onresult = (event) => {
-    const result = event.results[event.results.length - 1];
-    $("say").value = result[0].transcript;
-    if (result.isFinal && !heard) {
-      heard = true;
-      say(result[0].transcript, result[0].confidence || null);
-    }
-  };
-  recognizer.onerror = (problem) => {
-    const stopper = {
-      "not-allowed": "The microphone is blocked for this page. Allow it from the icon in Chrome's address bar, or type instead.",
-      "audio-capture": "Chrome can't find a microphone. Connect one, or type instead.",
-      "network": "Chrome's speech recognition can't reach its service right now. Type instead, or turn the mic on again.",
-    }[problem.error];
-    if (stopper) { micOn = false; addNote(stopper); }
-  };
-  recognizer.onend = () => {
-    recognizer = null;
-    // Chrome stops listening after a few quiet seconds, so listen again, unless it keeps stopping at once.
-    quickEnds = !heard && Date.now() - started < 1000 ? quickEnds + 1 : 0;
-    if (quickEnds >= 3) { micOn = false; addNote("The microphone keeps stopping. Turn it on again, or type."); }
-    showState();
-    maybeListen();
-  };
-  recognizer.start();
-  showState();
-}
-
-function stopListening() {
-  recognizer?.abort();
-}
-
-function showState() {
-  if (!live) return;
-  setStatus(recognizer ? "Listening" : speaking ? "June is speaking" : juneBusy ? "June is thinking" : "On the line");
-  const label = !micOn ? "Turn the microphone on" : speaking ? "Interrupt June" : "Turn the microphone off";
-  $("mic").setAttribute("aria-pressed", String(micOn));
-  $("mic").setAttribute("aria-label", label);
-  $("mic").title = label;
-  $("mic").classList.toggle("listening", Boolean(recognizer));
-}
-
 // ---------------------------------------------------------------- small things
 
-function setStatus(text) { $("status").textContent = text; }
-function scrollDown() { window.scrollTo({ top: document.body.scrollHeight }); }
+function setStatus(text) { if ($("status").textContent !== text) $("status").textContent = text; }
+function scrollDown() { script.lastElementChild?.scrollIntoView({ block: "end", behavior: "smooth" }); }
 async function post(url, body = {}) {
   return fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 }
 
 $("call").onclick = startCall;
-$("say-form").onsubmit = (submit) => { submit.preventDefault(); say($("say").value); };
-$("silence").onclick = staySilent;
-$("hangup").onclick = () => { stopSpeaking(); post(`/api/calls/${call.call_id}/hangup`); };
+$("hangup").onclick = hangUp;
+$("mute").onclick = toggleMute;
+$("orb").onclick = () => { if (live && speaker?.busy) cutIn("tap"); };
+$("say-form").onsubmit = (submit) => { submit.preventDefault(); say($("say").value); $("say").value = ""; };
 $("show-work").onchange = (change) => script.classList.toggle("hide-directions", !change.target.checked);
-$("read-aloud").onchange = (change) => { if (!change.target.checked) { stopSpeaking(); showState(); maybeListen(); } };
 $("keypad-form").onsubmit = payWithCard;
-$("keypad").addEventListener("close", () => $("say").focus());
+$("keypad").addEventListener("close", keypadClosed);
 $("keypad-cancel").onclick = cancelKeypad;
 $("keypad").addEventListener("cancel", (escape) => { escape.preventDefault(); cancelKeypad(); });
 document.querySelectorAll("[data-card]").forEach((button) => {
   button.onclick = () => { $("card-number").value = button.dataset.card; $("card-number").focus(); };
 });
-if (Recognition) $("mic").onclick = toggleMic; else $("mic").hidden = true;
 </script>
 </body>
 </html>

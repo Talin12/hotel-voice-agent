@@ -17,6 +17,7 @@ Three things it does that the model doesn't decide:
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 
 from .channel import Channel
@@ -55,8 +56,15 @@ class Agent:
     def greet(self) -> None:
         self._say(self.config.agent.greeting)
 
-    def caller_said(self, text: str, confidence: float | None = None) -> None:
-        """One caller turn. `confidence` is the speech recognizer's score, when there is one."""
+    def caller_said(
+        self, text: str, confidence: float | None = None, heard: str | None = None, unheard: str | None = None
+    ) -> None:
+        """One caller turn. `confidence` is the speech recognizer's score, when there is one.
+
+        `heard` and `unheard` are set when the caller talked over June: the part of her reply that was
+        spoken before she stopped, and the part the caller never heard (the rest of that line, and any
+        lines of the turn that were never spoken).
+        """
         if self.session.ended:
             return
         unclear = confidence is not None and confidence < self.config.speech.low_confidence_below
@@ -64,6 +72,15 @@ class Agent:
         self.session.silence_streak = 0
         self.session.log("caller_said", text=text, confidence=confidence)
         self.messages.append({"role": "user", "content": text})
+        if heard is not None or unheard:
+            # The conversation keeps June's whole reply; the model must know the caller didn't hear all of it.
+            self.session.log("caller_cut_in", heard=heard or "", unheard=unheard or "")
+            note = "The caller talked over you, so you stopped speaking."
+            note += f' They heard you say: "{heard}".' if heard else " They didn't hear any of your last reply."
+            if unheard:
+                note += f' They did NOT hear: "{unheard}".'
+            note += " Answer what they just said; repeat something they missed only if it still matters."
+            self._note(note)
         if unclear and self.session.unclear_streak >= self.config.handoff.hand_off_after_unclear_turns:
             # The model has had its chances; a person on the line will do better than another guess.
             self._hand_off_without_model("the caller couldn't be understood", self.config.handoff.unclear_line)
@@ -97,18 +114,32 @@ class Agent:
 
     def _respond(self) -> None:
         for _ in range(self.config.llm.max_tool_rounds + 1):  # +1: the answer after the last tool round
+            line = self._open_line()
             try:
-                reply = self.llm.complete(system=self.system, messages=self.messages, tools=self.tools)
+                reply = self.llm.complete(
+                    system=self.system, messages=self.messages, tools=self.tools,
+                    **({"on_text": line.write} if line else {}),
+                )  # fmt: skip
             except LLMError as exc:
+                if line:
+                    line.close()
                 self.session.log("llm_error", kind=exc.kind, message=str(exc))
                 self._hand_off_without_model(f"the language model is unavailable ({exc.kind})")
                 return
             self.messages.append({"role": "assistant", "content": reply.content})
-            self.session.log("llm_reply", stop_reason=reply.stop_reason, ms=reply.latency_ms, usage=reply.usage)
+            self.session.log(
+                "llm_reply", stop_reason=reply.stop_reason, ms=reply.latency_ms, first_text_ms=reply.first_text_ms,
+                usage=reply.usage,
+            )  # fmt: skip
             self.channel.show(f"model replied in {reply.latency_ms} ms{_cache_note(reply.usage)}")
 
-            if reply.text:
-                self._say(reply.text)  # spoken before any tools run: "Let me check that" covers the wait
+            # Spoken before any tools run: "One moment" covers the wait.
+            if line:
+                line.close()
+                if reply.text:
+                    self.session.log("agent_said", text=reply.text)
+            elif reply.text:
+                self._say(reply.text)
             if reply.stop_reason == "refusal":
                 self._hand_off_without_model("the language model declined to answer")
                 return
@@ -150,6 +181,12 @@ class Agent:
             )
             self.session.end("automatic hand-off: message taken")
 
+    def _open_line(self) -> _SpokenLine | None:
+        """A line June speaks while the model is still writing it, if both the model and the channel can."""
+        if getattr(self.llm, "can_stream", False) and hasattr(self.channel, "stream_line"):
+            return _SpokenLine(self.channel.stream_line())
+        return None
+
     def _note(self, text: str) -> None:
         self.messages.append({"role": "system", "content": text})
         self.session.log("operator_note", text=text)
@@ -160,6 +197,37 @@ class Agent:
 
     def _default_department_label(self) -> str:
         return self.config.handoff.departments[self.handoff.default_department].label
+
+
+# A sentence ends at . ! or ? followed by a space, except after a title like "Mr." A number like
+# $1,005.76 has no space after its point, so it isn't split.
+_SENTENCE_END = re.compile(r"(?<!\bMr)(?<!\bMrs)(?<!\bMs)(?<!\bDr)(?<!\bSt)[.!?][\"')]*\s+")
+
+
+class _SpokenLine:
+    """The model's text as it streams in, passed to the voice a whole sentence at a time.
+
+    Whole sentences, because the voice needs a sentence's punctuation to say it naturally; as soon as
+    each one is complete, because the caller hears the first sentence while the model is still
+    writing the rest (or deciding which tool to call next).
+    """
+
+    def __init__(self, writer) -> None:
+        self.writer = writer
+        self.buffer = ""
+
+    def write(self, text: str) -> None:
+        self.buffer += text
+        while match := _SENTENCE_END.search(self.buffer):
+            sentence, self.buffer = self.buffer[: match.end()], self.buffer[match.end() :]
+            if sentence.strip():
+                self.writer.send(sentence)
+
+    def close(self) -> None:
+        if self.buffer.strip():
+            self.writer.send(self.buffer)
+        self.buffer = ""
+        self.writer.close()
 
 
 def _cache_note(usage: dict) -> str:

@@ -8,6 +8,7 @@ import time
 
 from fastapi.testclient import TestClient
 
+from agent.listening import ListeningError
 from agent.voice import VoiceError
 from agent.webapp import _stream, create_app
 from payments.app import create_app as create_payments_app
@@ -40,11 +41,27 @@ class DepositCall:
         return says(f"All set, paid with the {result['card']}.")
 
 
-def console(env, monkeypatch, tmp_path, llm, voice=None):
+def console(env, monkeypatch, tmp_path, llm, voice=None, listening=None):
     monkeypatch.chdir(tmp_path)  # no .env here, and call logs land in tmp_path/var
     app = create_app(connect=lambda services: (env.pms_client, env.payments_client), make_llm=lambda s: llm,
-                     make_voice=lambda settings: voice, check_model=False)  # fmt: skip
+                     make_voice=lambda settings: voice, make_listening=lambda settings: listening,
+                     check_model=False)  # fmt: skip
     return TestClient(app), app
+
+
+class FakeStream:
+    """Stands in for CartesiaVoice or DeepgramListening when the page asks for its stream settings."""
+
+    def __init__(self, settings=None, fail=None):
+        self.settings, self.fail = settings, fail
+
+    def stream_settings(self):
+        if self.fail:
+            raise self.fail
+        return self.settings
+
+    def synthesize(self, text):
+        return b"mp3"
 
 
 class FakeVoice:
@@ -100,6 +117,39 @@ def test_june_speaks_with_the_servers_voice_when_one_is_configured(env, monkeypa
         spoken = client.post("/api/speech", json={"text": "Thank you for calling."})
         assert spoken.headers["content-type"] == "audio/mpeg" and spoken.content == b"mp3:Thank you for calling."
     assert voice.made == ["Thank you for calling."]  # a repeated line, like the greeting, is made once
+
+
+def test_the_page_gets_its_own_stream_settings_for_speaking_and_listening(env, monkeypatch, tmp_path):
+    voice = FakeStream({"provider": "cartesia", "token": "tts-token"})
+    listening = FakeStream({"provider": "deepgram", "token": "stt-token"})
+    client, _ = console(env, monkeypatch, tmp_path, DepositCall(), voice=voice, listening=listening)
+    call = client.post("/api/calls").json()
+    assert call["listening"]["mode"] == "stream" and call["listening"]["barge_in"] is True
+    assert "yes" in call["listening"]["backchannels"] and call["listening"]["silence_seconds"] == 9
+    media = client.get(f"/api/calls/{call['call_id']}/media").json()
+    assert media == {"tts": voice.settings, "stt": listening.settings, "problems": []}
+
+
+def test_a_stream_that_cant_be_set_up_is_left_out_with_the_reason(env, monkeypatch, tmp_path):
+    listening = FakeStream(fail=ListeningError("Deepgram turned down the key in DEEPGRAM_API_KEY"))
+    client, _ = console(env, monkeypatch, tmp_path, DepositCall(), listening=listening)
+    call_id = client.post("/api/calls").json()["call_id"]
+    media = client.get(f"/api/calls/{call_id}/media").json()
+    assert media["tts"] is None and media["stt"] is None  # no voice configured, and listening failed
+    assert media["problems"] == ["listening: Deepgram turned down the key in DEEPGRAM_API_KEY"]
+
+
+def test_what_the_caller_missed_when_cutting_in_reaches_the_engine(env, monkeypatch, tmp_path):
+    client, app = console(env, monkeypatch, tmp_path, DepositCall())
+    call_id = client.post("/api/calls").json()["call_id"]
+    call = app.state.calls[call_id]
+    events_until(call, "ready")
+    cut_in = {"text": "Wait, two rooms", "confidence": 0.9, "heard": "The suite is", "unheard": "free that weekend."}
+    client.post(f"/api/calls/{call_id}/say", json=cut_in)
+    events_until(call, "ready")
+    logged = [e for e in call.session.events if e["event"] == "caller_cut_in"]
+    assert logged == [{**logged[0], "heard": "The suite is", "unheard": "free that weekend."}]
+    client.post(f"/api/calls/{call_id}/hangup")
 
 
 def test_without_a_server_voice_the_page_uses_the_browsers(env, monkeypatch, tmp_path):

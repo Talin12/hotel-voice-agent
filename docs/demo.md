@@ -12,16 +12,18 @@ make up          # leave running
 ```
 
 * Open http://localhost:8000 in **two Chrome windows side by side** (window A and window B), and
-  allow the microphone when Chrome asks. Turn your speakers on so June's voice is in the recording.
+  allow the microphone when Chrome asks. Headphones give the cleanest line; if you use speakers,
+  echo cancellation keeps June from hearing herself. Either way, check your recorder captures the
+  computer's sound, not just your microphone.
 * Replace `<Friday>` below with the race weekend's Friday from the seed output.
 * Hand-offs transfer only while a department is open: the front desk 7 AM to 11 PM Pacific (8:30 PM
   to 12:30 PM IST), the reservations office weekdays 9 AM to 5 PM Pacific. Outside those hours June
   takes a message instead, which is also a clean hand-off to show.
-* Turn the microphone on once per call and just talk: it stays off while June answers and listens
-  again when she's done. Pressing it while she talks cuts in. Typing is steadier if the room is
-  noisy. With two windows, keep the mic on in only one of them at a time.
-* June's voice comes from Cartesia when `CARTESIA_API_KEY` is in `.env`; check that the first
-  line sounds natural before you record (otherwise Chrome's voices read her lines).
+* The line is open for the whole call: just talk, and talk over June to cut in. Both windows hear
+  your microphone, so **mute the window you're not talking to** (or type in it).
+* The first note in each call says how it's connected: "Listening with Deepgram the whole call" and
+  "June's voice streams from Cartesia". If it says Chrome's recognizer or Chrome's voice instead, a
+  key is missing from `.env` (or the console needs a restart).
 
 ## 1. What this is (0:00 to 0:45)
 
@@ -51,7 +53,14 @@ Window A, **Call the hotel**, then:
 
 Point at the stage directions under each line ("Looked up parking"), click one to show the facts
 June fetched, and note that everything she said ($20 a night parking, $75 per stay for the dog, no
-pool) is in them. Point at the reply time under her name. **Hang up.**
+pool) is in them. Point at the reply time under her name and in the line panel ("June answered in
+1.4 s"): from the end of your turn to her first sound.
+
+**Cut her off** (the moment to slow down for): ask `What's near the hotel? Any good restaurants?`,
+and while she's answering, say `Sorry, actually, is breakfast included?` She stops mid-sentence. In
+the record, the part you never heard is struck through and marked "cut off", and she answers the
+breakfast question without starting over: the engine told the model exactly which words you heard.
+Then say `mm-hmm` while she talks: she keeps going. **Hang up.**
 
 ## 4. Deposit, a declined card, and the race for the last room (2:30 to 5:00)
 

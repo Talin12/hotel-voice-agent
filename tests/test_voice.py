@@ -41,6 +41,24 @@ def test_a_line_goes_out_with_the_key_api_version_model_and_voice(key):
     assert "generation_config" not in body  # normal speed needs nothing extra
 
 
+def test_the_page_streams_with_a_short_lived_token_not_the_key(key):
+    sent = []
+
+    def answer(request):
+        sent.append(request)
+        return httpx.Response(200, json={"token": "page-token"})
+
+    settings = CartesiaVoice(SETTINGS, transport=cartesia(answer)).stream_settings()
+    request = sent[0]
+    assert request.method == "POST" and request.url == "https://api.cartesia.ai/access-token"
+    assert json.loads(request.content) == {"grants": {"tts": True}, "expires_in": 900}
+    assert settings == {
+        "provider": "cartesia", "url": "wss://api.cartesia.ai/tts/websocket", "version": CARTESIA_VERSION,
+        "token": "page-token", "model": "sonic-3.6", "voice": "v-june", "language": "en", "speed": 1.0,
+    }  # fmt: skip
+    assert "sk_car_test" not in json.dumps(settings)
+
+
 def test_with_no_voice_configured_one_is_picked_from_the_library_once(key):
     sent = []
 

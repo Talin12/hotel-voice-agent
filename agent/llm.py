@@ -29,6 +29,7 @@ class Reply:
     stop_reason: str
     usage: dict = field(default_factory=dict)
     latency_ms: int = 0
+    first_text_ms: int | None = None  # when streamed: how long until the first word arrived
 
     @property
     def text(self) -> str:
@@ -49,10 +50,14 @@ class LLM(Protocol):
     def check(self) -> None:
         """Raise LLMError if the model can't be reached with the configured credentials."""
 
-    def complete(self, *, system: list[dict], messages: list[dict], tools: list[dict]) -> Reply: ...
+    def complete(self, *, system: list[dict], messages: list[dict], tools: list[dict]) -> Reply:
+        """The model's next reply. A model whose class sets `can_stream = True` also accepts
+        `on_text`, called with each piece of the reply's text as it's written."""
 
 
 class AnthropicLLM:
+    can_stream = True  # complete() takes on_text, so speech can start before the reply is finished
+
     def __init__(self, settings: LLMSettings, client=None) -> None:
         import anthropic  # imported here so the rest of the agent (and its tests) don't need it
 
@@ -74,26 +79,45 @@ class AnthropicLLM:
             )
         )
 
-    def complete(self, *, system: list[dict], messages: list[dict], tools: list[dict]) -> Reply:
+    def complete(
+        self,
+        *,
+        system: list[dict],
+        messages: list[dict],
+        tools: list[dict],
+        on_text: Callable[[str], None] | None = None,
+    ) -> Reply:
         started = time.monotonic()
-        response = self._call(
-            lambda: self.client.messages.create(
-                model=self.settings.model,
-                max_tokens=self.settings.max_tokens,
-                system=system,
-                messages=messages,
-                output_config={"effort": self.settings.effort},
-                # Automatic caching of the growing conversation. Together with the marker on the
-                # static system prompt, each turn re-reads everything before it from cache.
-                cache_control={"type": "ephemeral"},
-                **({"tools": tools} if tools else {}),
-            )
+        first_text: list[float] = []
+        request = dict(
+            model=self.settings.model,
+            max_tokens=self.settings.max_tokens,
+            system=system,
+            messages=messages,
+            output_config={"effort": self.settings.effort},
+            # Automatic caching of the growing conversation. Together with the marker on the
+            # static system prompt, each turn re-reads everything before it from cache.
+            cache_control={"type": "ephemeral"},
+            **({"tools": tools} if tools else {}),
         )
+
+        def streamed():
+            # The same request, streamed: each piece of text goes out as soon as it's written, while
+            # the model may still be writing the rest of the reply or the tool call that follows.
+            with self.client.messages.stream(**request) as stream:
+                for text in stream.text_stream:
+                    if not first_text:
+                        first_text.append(time.monotonic())
+                    on_text(text)
+                return stream.get_final_message()
+
+        response = self._call(streamed if on_text else lambda: self.client.messages.create(**request))
         return Reply(
             content=[block.model_dump(exclude_none=True) for block in response.content],
             stop_reason=response.stop_reason or "end_turn",
             usage=response.usage.model_dump(exclude_none=True),
             latency_ms=round((time.monotonic() - started) * 1000),
+            first_text_ms=round((first_text[0] - started) * 1000) if first_text else None,
         )
 
     def _call(self, request):

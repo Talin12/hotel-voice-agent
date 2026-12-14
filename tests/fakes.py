@@ -65,3 +65,18 @@ class RecordingChannel:
         if self.before_card_returns:
             self.before_card_returns()
         return CapturedCard(token=token["id"], brand=token["brand"], last4=token["last4"])
+
+
+class StreamingLLM(ScriptedLLM):
+    """Like ScriptedLLM, but streams each reply's text in small pieces, as the real model does."""
+
+    can_stream = True
+
+    def complete(self, *, system, messages, tools, on_text=None) -> Reply:
+        reply = super().complete(system=system, messages=messages, tools=tools)
+        if on_text:
+            for block in reply.content:
+                if block["type"] == "text":
+                    for start in range(0, len(block["text"]), 7):  # deliberately splits words and sentences
+                        on_text(block["text"][start : start + 7])
+        return reply
