@@ -85,7 +85,7 @@ def main() -> None:
     args = parser.parse_args()
 
     _load_dotenv(Path(".env"))
-    config = load_property(args.property)
+    config = load_property(args.property, llm_profile=os.environ.get("LLM_PROFILE"))
     kb = KnowledgeBase.load(config.kb_dir)
     pms, payments = connect_services(config.services)
     _require_services(config.services.pms_url, config.services.payments_url)
@@ -100,7 +100,7 @@ def main() -> None:
         llm = build_llm(config.llm)
         llm.check()
     except LLMError as exc:
-        sys.exit(f"Can't reach Claude ({exc}). Add ANTHROPIC_API_KEY to .env, or run `ant auth login`.")
+        sys.exit(_model_help(config.llm, exc))
     agent = Agent(
         config=config,
         llm=llm,
@@ -111,7 +111,7 @@ def main() -> None:
         static_prompt=render_system_prompt(config, kb),
     )
 
-    print(f"{DIM}Incoming call to {config.property.name} from {args.caller} ({config.llm.model}).")
+    print(f"{DIM}Incoming call to {config.property.name} from {args.caller} (model: {config.llm.model}).")
     print("Type as the caller. ~ marks a hard-to-hear line, /silence says nothing, /hangup ends the call.")
     print(RESET)
 
@@ -133,6 +133,16 @@ def main() -> None:
         else:
             agent.caller_said(line)
     print(f"{DIM}Call ended ({session.end_reason}). Full log: {session.log_path}{RESET}")
+
+
+def _model_help(settings, exc: Exception) -> str:
+    if settings.provider == "anthropic":
+        hint = "Add ANTHROPIC_API_KEY to .env (or run `ant auth login`), or use a free profile: LLM_PROFILE=mistral."
+    elif settings.api_key_env:
+        hint = f"Check {settings.api_key_env} in .env."
+    else:
+        hint = f"Is the local model server running at {settings.base_url}?"
+    return f"Can't reach the {settings.profile!r} model ({exc}). {hint}"
 
 
 def _secret(prompt: str) -> str:

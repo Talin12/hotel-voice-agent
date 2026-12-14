@@ -17,14 +17,28 @@ agent:
   languages: [English, Spanish]  # the first is the default; the others are used if the caller speaks them
 
 llm:
-  provider: anthropic
-  # Haiku is the fastest Claude tier, which matters on a phone line, at about 2 cents a call.
-  # For harder conversations, change this one line to claude-sonnet-5-5 or claude-opus-5-5.
-  model: claude-haiku-5-5
-  effort: medium  # 'low' answers faster but is likelier to skip a lookup; compare with `make eval`
+  use: claude  # the model profile below that answers calls; override per run with LLM_PROFILE (e.g. in .env)
   max_tokens: 4096  # includes the model's thinking
-  timeout_seconds: 20
+  timeout_seconds: 30
   max_tool_rounds: 6  # per caller turn; past this the agent stops and hands off
+  profiles:
+    claude:
+      # Haiku is the fastest Claude tier, which matters on a phone line, at about 2 cents a call.
+      # For harder conversations, use claude-sonnet-5-5 or claude-opus-5-5. Needs ANTHROPIC_API_KEY.
+      provider: anthropic
+      model: claude-haiku-5-5
+      effort: medium  # 'low' answers faster but is likelier to skip a lookup; compare with `make eval`
+    mistral:
+      # Works on Mistral's free Experiment plan. Needs MISTRAL_API_KEY from console.mistral.ai.
+      provider: openai_compatible
+      base_url: https://api.mistral.ai/v1
+      api_key_env: MISTRAL_API_KEY
+      model: mistral-small-latest
+    local:
+      # Fully offline and free with Ollama (`ollama pull qwen3:8b`): slower, and weaker at tool use.
+      provider: openai_compatible
+      base_url: http://localhost:11434/v1
+      model: qwen3:8b
 
 speech:
   low_confidence_below: 0.6  # transcripts scoring below this are flagged to the model as unclear

@@ -143,7 +143,7 @@ def test_opening_hours_drive_the_hand_off_decision():
     ("path", "bad_value"),
     [
         (("property", "timezone"), "Mars/Olympus_Mons"),
-        (("llm", "effort"), "maximum"),
+        (("llm", "profiles", "claude", "effort"), "maximum"),
         (("handoff", "departments", "front_desk", "hours"), {"daily": "23:00-07:00"}),
     ],
 )

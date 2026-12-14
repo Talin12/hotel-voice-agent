@@ -20,19 +20,25 @@ line, and [Voice](#voice-what-id-swap-in) says what plugs in for real audio.
 
 ## Quickstart (under 10 minutes)
 
-Needs Python 3.11+ and, for the live agent only, Claude credentials.
+Needs Python 3.11+ and, for the live agent only, a model: Claude by default, or a free one (below).
 
 ```bash
 make setup                 # virtualenv + dependencies (about a minute)
-make test                  # 106 tests: no API key, no running services needed
+make test                  # 111 tests: no API key, no running services needed
 make race                  # 20 callers race for the last room against a 4-process PMS, over HTTP
 
-cp .env.example .env       # then put your ANTHROPIC_API_KEY in .env (or run `ant auth login`)
+cp .env.example .env       # add ANTHROPIC_API_KEY (or run `ant auth login`), or a free Mistral key (below)
 make seed                  # demo data for the next 30 nights; prints demo reservations and free rooms
 make up                    # terminal 1: PMS on :8001, payments on :8002 (OpenAPI docs at /docs on each)
 make call                  # terminal 2: you are the caller
 make eval                  # the scenarios below with simulated callers against the real model (a few cents)
 ```
+
+**No paid key?** The agent isn't tied to one provider. Each hotel's config has named model
+profiles: `claude` (the default), `mistral` and `local`. For a free run, create a key on Mistral's
+free Experiment plan at console.mistral.ai and put `MISTRAL_API_KEY=...` and `LLM_PROFILE=mistral`
+in `.env`. `LLM_PROFILE=local` runs fully offline against Ollama (`ollama pull qwen3:8b`), slower
+and weaker at tool use.
 
 In the call: type as the caller. Start a line with `~` to mark it as a low-confidence transcript
 (a bad line), `/silence` to say nothing, `/hangup` to end. When the agent takes a deposit, a secure
@@ -50,7 +56,7 @@ Priya Shah (arrives tomorrow: inside the 48-hour window, so the agent hands off)
 flowchart LR
     caller([Caller]) <-->|text today, audio later| channel["Call channel<br/>terminal · tests · phone line"]
     channel <--> engine["Agent engine<br/>turn loop · operator notes · fail-safe"]
-    engine <-->|"system prompt (cached) + tools"| llm[("Claude Haiku 5.5")]
+    engine <-->|"system prompt (cached) + tools"| llm[("LLM: Claude Haiku 5.5 by default<br/>or any OpenAI-style API")]
     engine --> tools["Tools + guards"]
     tools --> kb["Knowledge base<br/>markdown per hotel"]
     tools --> pms["Dummy PMS<br/>FastAPI :8001"]
@@ -78,7 +84,7 @@ pms/          service.py (availability, booking, holds, payments, the race) · a
 payments/     service.py (tokens, charges, refunds, failure simulation) · app.py · cards.py
 properties/   juniper-house/property.yaml (agent config) · juniper-house/kb/*.md (knowledge base)
 evals/        simulated-caller scenarios against the real model
-tests/        106 tests, all offline: races, payments, tools, engine, the Claude adapter, the eval harness
+tests/        111 tests, all offline: races, payments, tools, engine, the Claude adapter, the eval harness
 ```
 
 ## The seven scenarios
@@ -109,7 +115,7 @@ and its [`kb/`](properties/juniper-house/kb/). A second hotel is a second folder
 | In `property.yaml` | Examples |
 |---|---|
 | Persona | agent name, greeting, the fixed fallback line, languages (English, Spanish) |
-| Model | `provider: anthropic`, `model: claude-haiku-5-5`, `effort: medium`, max tool rounds per turn |
+| Model | named profiles, chosen by `use` or `LLM_PROFILE`: `claude` (Haiku 5.5, `effort: medium`), `mistral` (free plan), `local` (Ollama); max tool rounds per turn |
 | What the AI may do on its own | book (up to 4 rooms per call), change and cancel only before the free-cancellation deadline, 3 deposit attempts, 3 verification attempts |
 | Hand-off | departments with transfer numbers and opening hours, the unclear-turn limit, the list of reasons to hand off (rendered into the prompt) |
 | Speech and services | the low-confidence threshold, PMS and gateway URLs, timeouts, the payment reconcile window |
@@ -407,6 +413,14 @@ matters more than eloquence; it also costs about two cents a call. At `effort: l
 still, but more likely to skip a lookup in a long prompt, so the config uses `medium` and
 `make eval` is how to decide. Moving to Sonnet or Opus is one line in `property.yaml`.
 
+**Not tied to one provider.** The engine speaks Anthropic's message format, and a second adapter
+translates it to and from OpenAI-style chat completions, so Mistral's free plan or a local model
+can drive the same agent, prompt and tools with a config change (the `mistral` and `local`
+profiles). Claude gets the most out of the design: the prompt cache, thinking blocks replayed, and
+operator notes in their own `system` role. On the chat-completions path, notes are attached to the
+caller's turn with a clear label, because not every provider accepts a mid-conversation system
+message; a caller could imitate one there.
+
 **Text instead of audio, on purpose.** The brief weights conversation design over audio plumbing,
 so the engine is transport-agnostic: it takes caller turns (with a speech-recognition confidence)
 and speaks through a channel. The terminal, the tests, the evals and a phone line are all channels.
@@ -421,7 +435,7 @@ async version (see below).
 **Built deeply:** the PMS's booking logic and its race (three layers, tested with threads,
 processes, overlapping stays and random concurrent traffic, plus the HTTP race demo); deposits and
 refunds including declines, timeouts, lost holds and refund failures; the tool guards; the prompt
-and per-property config structure; the fail-safe paths; 106 offline tests, including the real
+and per-property config structure; the fail-safe paths; 111 offline tests, including the real
 Anthropic SDK run against a mock transport, and simulated-caller evals for every scenario.
 
 **Stubbed or simplified, knowingly:**
@@ -437,6 +451,8 @@ Anthropic SDK run against a mock transport, and simulated-caller evals for every
   one goes to a staff ticket. That path is deliberately exercised by a test.
 * **No SMS or email confirmations.** The confirmation number is read out instead.
 * **Spanish** is handled by the model; a real deployment also needs Spanish STT and TTS voices.
+* **Non-Claude models** get operator notes inside the caller's turn (labelled), not in a separate
+  system role, so a caller who reads one out could imitate it.
 
 ## Hardening for production
 

@@ -1,18 +1,20 @@
 """Run the scenarios against the real model, with simulated callers.
 
-    python -m evals.run                  # every scenario
-    python -m evals.run hotel_questions  # just these
-    python -m evals.run --show           # print each transcript
+    python -m evals.run                     # every scenario
+    python -m evals.run hotel_questions     # just these
+    python -m evals.run --show              # print each transcript
+    LLM_PROFILE=mistral python -m evals.run # another model profile from property.yaml
 
 Each scenario gets fresh demo data and in-process services, so nothing needs to be running.
-Needs Claude credentials (ANTHROPIC_API_KEY or `ant auth login`). A full run is roughly a few
-hundred short model calls on Claude Haiku: a few cents.
+Needs credentials for the chosen model profile. A full run is a few hundred short model calls:
+a few cents on Claude Haiku, or nothing on Mistral's free plan.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import random
 import sys
 import tempfile
@@ -28,7 +30,7 @@ from agent.config import load_property
 from agent.engine import Agent
 from agent.handoff import Handoff
 from agent.kb import KnowledgeBase
-from agent.llm import AnthropicLLM, LLMError
+from agent.llm import LLMError, build_llm
 from agent.prompt import render_system_prompt
 from agent.session import CallSession
 from agent.tools import Toolbox
@@ -77,7 +79,13 @@ class EvalChannel:
 
 
 def run_scenario(
-    scenario: Scenario, model: str | None, workdir: Path, make_llm=AnthropicLLM, make_caller=SimulatedCaller
+    scenario: Scenario,
+    workdir: Path,
+    *,
+    llm_profile: str | None = None,
+    model: str | None = None,
+    make_llm=build_llm,
+    make_caller=SimulatedCaller,
 ) -> dict:
     hotel = load_hotel()
     today = datetime.now(hotel.rules.tz).date()
@@ -87,7 +95,7 @@ def run_scenario(
     init_payments(workdir / "payments.db")
     gateway = Gateway(workdir / "payments.db", slow_seconds=2)
 
-    config = load_property("juniper-house")
+    config = load_property("juniper-house", llm_profile=llm_profile)
     if model:
         config.llm.model = model
     kb = KnowledgeBase.load(config.kb_dir)
@@ -114,7 +122,7 @@ def run_scenario(
         config=config, llm=make_llm(config.llm), toolbox=toolbox, session=session, channel=channel,
         handoff=handoff, static_prompt=render_system_prompt(config, kb),
     )  # fmt: skip
-    caller = make_caller(scenario.persona, model=config.llm.model)
+    caller = make_caller(scenario.persona, make_llm(config.llm))
 
     agent.greet()
     for _ in range(scenario.max_turns):
@@ -144,7 +152,7 @@ def run_scenario(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run the agent's scenario evals against the real model.")
     parser.add_argument("names", nargs="*", help="scenario names (default: all)")
-    parser.add_argument("--model", help="override the model in property.yaml")
+    parser.add_argument("--model", help="override the model of the chosen profile")
     parser.add_argument("--show", action="store_true", help="print each transcript")
     args = parser.parse_args()
     _load_dotenv(Path(".env"))
@@ -157,15 +165,18 @@ def main() -> None:
             sys.exit(
                 f"No such scenario. Choose from: {', '.join(s.name for s in build_scenarios(datetime.now().date()))}"
             )
+    profile = os.environ.get("LLM_PROFILE")
+    settings = load_property("juniper-house", llm_profile=profile).llm
     try:
-        AnthropicLLM(load_property("juniper-house").llm).check()
+        build_llm(settings).check()
     except LLMError as exc:
-        sys.exit(f"Can't reach Claude ({exc}).")
+        sys.exit(f"Can't reach the {settings.profile!r} model ({exc}).")
+    print(f"Model profile {settings.profile!r}: {settings.model}\n")
 
     results = []
     for scenario in scenarios:
         with tempfile.TemporaryDirectory() as workdir:
-            result = run_scenario(scenario, args.model, Path(workdir))
+            result = run_scenario(scenario, Path(workdir), llm_profile=profile, model=args.model)
         results.append(result)
         print(f"{'PASS' if result['passed'] else 'FAIL'}  {scenario.name:<28} {scenario.covers}")
         for check in result["checks"]:

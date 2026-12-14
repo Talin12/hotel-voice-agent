@@ -51,7 +51,7 @@ class ScriptedCaller:
     lines = iter([("Is the suite free?", False), ("Yes, book it.", False), ("Then the king please.", False),
                   ("Thanks, bye.", True)])  # fmt: skip
 
-    def __init__(self, persona, model):
+    def __init__(self, persona, llm):
         pass
 
     def reply(self, agent_said):
@@ -62,7 +62,7 @@ def test_the_race_scenario_runs_end_to_end(tmp_path):
     scenario = next(
         s for s in build_scenarios(datetime.now(load_hotel().rules.tz).date()) if s.name == "last_room_race"
     )
-    result = run_scenario(scenario, None, tmp_path, make_llm=RaceAgent, make_caller=ScriptedCaller)
+    result = run_scenario(scenario, tmp_path, make_llm=RaceAgent, make_caller=ScriptedCaller)
     assert result["passed"], result["checks"]
     assert [c["check"] for c in result["checks"]][0] == "create_booking returned error=sold_out"
     assert ("caller", "Then the king please.") in result["transcript"]

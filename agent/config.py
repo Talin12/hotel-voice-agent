@@ -13,7 +13,7 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 import yaml
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 PROPERTIES_DIR = Path(__file__).parent.parent / "properties"
 
@@ -52,12 +52,23 @@ class Persona(BaseModel):
 
 
 class LLMSettings(BaseModel):
-    provider: Literal["anthropic"]
+    """The model profile in use: one of `llm.profiles` merged with the shared `llm` settings."""
+
+    profile: str
+    provider: Literal["anthropic", "openai_compatible"]
     model: str
-    effort: Literal["low", "medium", "high"]
+    effort: Literal["low", "medium", "high"] = "medium"  # Claude only
+    base_url: str | None = None  # openai_compatible only: the chat-completions API root
+    api_key_env: str | None = None  # the environment variable holding the key; none for a local server
     max_tokens: int = Field(ge=256)
     timeout_seconds: float = Field(gt=0)
     max_tool_rounds: int = Field(ge=1, le=20)
+
+    @model_validator(mode="after")
+    def _base_url_when_needed(self) -> LLMSettings:
+        if self.provider == "openai_compatible" and not self.base_url:
+            raise ValueError(f"LLM profile {self.profile!r}: an openai_compatible provider needs a base_url")
+        return self
 
 
 class SpeechSettings(BaseModel):
@@ -145,14 +156,29 @@ class PropertyConfig(BaseModel):
     kb_dir: Path
 
 
-def load_property(property_id: str, properties_dir: Path = PROPERTIES_DIR) -> PropertyConfig:
+def load_property(
+    property_id: str, properties_dir: Path = PROPERTIES_DIR, llm_profile: str | None = None
+) -> PropertyConfig:
+    """Load a hotel's config. `llm_profile` picks a model profile other than the one in `llm.use`
+    (the CLI and evals pass the LLM_PROFILE environment variable)."""
     folder = properties_dir / property_id
     with open(folder / "property.yaml") as fh:
         raw = yaml.safe_load(fh)
+    raw["llm"] = _resolve_llm_profile(raw["llm"], llm_profile)
     config = PropertyConfig.model_validate({**raw, "kb_dir": folder / "kb"})
     if config.property.id != property_id:
         raise ValueError(f"{folder}/property.yaml says id {config.property.id!r}, expected {property_id!r}")
     return config
+
+
+def _resolve_llm_profile(llm: dict, override: str | None) -> dict:
+    """Shared settings plus the chosen profile's provider and model."""
+    profiles = llm.get("profiles", {})
+    name = override or llm.get("use")
+    if name not in profiles:
+        raise ValueError(f"LLM profile {name!r} isn't defined; choose one of {sorted(profiles)}")
+    shared = {key: value for key, value in llm.items() if key not in ("use", "profiles")}
+    return {**shared, **profiles[name], "profile": name}
 
 
 def _parse_span(span: str) -> tuple[time, time]:

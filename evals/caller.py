@@ -1,9 +1,9 @@
 """A simulated caller: a second model plays the guest, so a scenario survives the agent asking
-questions in an order no script predicted."""
+questions in an order no script predicted. It uses the same model profile as the agent."""
 
 from __future__ import annotations
 
-import anthropic
+from agent.llm import LLM
 
 CALLER_SYSTEM = """You are playing a caller on the phone to a hotel, to test the hotel's phone agent.
 
@@ -19,25 +19,15 @@ How to play:
 
 
 class SimulatedCaller:
-    def __init__(self, persona: str, model: str, client: anthropic.Anthropic | None = None) -> None:
-        self.client = client or anthropic.Anthropic(max_retries=3)
-        self.model = model
-        self.system = CALLER_SYSTEM.format(persona=persona.strip())
+    def __init__(self, persona: str, llm: LLM) -> None:
+        self.llm = llm
+        self.system = [{"type": "text", "text": CALLER_SYSTEM.format(persona=persona.strip())}]
         self.messages: list[dict] = []
 
     def reply(self, agent_said: str) -> tuple[str, bool]:
         """The caller's next line, and whether the caller is done."""
         self.messages.append({"role": "user", "content": agent_said or "(the agent said nothing)"})
-        response = self.client.messages.create(
-            model=self.model,
-            max_tokens=1024,
-            system=self.system,
-            messages=self.messages,
-            output_config={"effort": "low"},
-        )
-        self.messages.append(
-            {"role": "assistant", "content": [b.model_dump(exclude_none=True) for b in response.content]}
-        )
-        line = " ".join(b.text for b in response.content if b.type == "text").strip()
-        done = "[END]" in line
-        return line.replace("[END]", "").strip(), done
+        reply = self.llm.complete(system=self.system, messages=self.messages, tools=[])
+        self.messages.append({"role": "assistant", "content": reply.content})
+        line = reply.text
+        return line.replace("[END]", "").strip(), "[END]" in line

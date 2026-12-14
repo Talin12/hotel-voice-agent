@@ -102,3 +102,136 @@ def test_missing_credentials_become_a_clear_error(monkeypatch, tmp_path):
     with pytest.raises(LLMError) as raised:
         AnthropicLLM(load_property("juniper-house").llm).check()
     assert raised.value.kind == "auth"
+
+
+# ---------------------------------------------------------------------- OpenAI-compatible providers
+
+import httpx  # noqa: E402
+
+from agent.llm import OpenAICompatibleLLM, from_chat_completion, to_chat_messages  # noqa: E402
+
+
+def chat_adapter(handler, monkeypatch, sleeps=None):
+    monkeypatch.setenv("MISTRAL_API_KEY", "test-key")
+    settings = load_property("juniper-house", llm_profile="mistral").llm
+    http = httpx.Client(base_url=settings.base_url, transport=httpx.MockTransport(handler))
+    return OpenAICompatibleLLM(settings, http=http, sleep=(sleeps.append if sleeps is not None else lambda s: None))
+
+
+def test_the_conversation_translates_to_chat_completions():
+    system = [{"type": "text", "text": "static"}, {"type": "text", "text": "# This call"}]
+    messages = [
+        {"role": "user", "content": "can I bring my dog"},
+        {"role": "system", "content": "Low confidence transcript."},
+        {
+            "role": "assistant",
+            "content": [
+                {"type": "thinking", "thinking": "", "signature": "s"},
+                {"type": "text", "text": "Let me check."},
+                {"type": "tool_use", "id": "call1", "name": "lookup_hotel_info", "input": {"section_ids": ["pets"]}},
+            ],
+        },
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "call1", "content": '{"sections": []}'}]},
+    ]
+    chat = to_chat_messages(system, messages)
+    assert chat[0] == {"role": "system", "content": "static\n\n# This call"}
+    assert chat[1]["role"] == "user" and chat[1]["content"].startswith("can I bring my dog\n\n[Phone system note")
+    assert chat[2] == {
+        "role": "assistant",
+        "content": "Let me check.",
+        "tool_calls": [
+            {"id": "call1", "type": "function",
+             "function": {"name": "lookup_hotel_info", "arguments": '{"section_ids": ["pets"]}'}}
+        ],
+    }  # fmt: skip
+    assert chat[3] == {
+        "role": "tool",
+        "tool_call_id": "call1",
+        "name": "lookup_hotel_info",
+        "content": '{"sections": []}',
+    }
+
+
+def test_a_chat_completion_becomes_a_reply():
+    function = {"name": "lookup_hotel_info", "arguments": '{"section_ids": ["pets"]}'}
+    message = {
+        "content": "<think>they want pets</think>Let me check.",
+        "tool_calls": [{"id": "abc123xyz", "type": "function", "function": function}],
+    }
+    data = {
+        "choices": [{"finish_reason": "tool_calls", "message": message}],
+        "usage": {"prompt_tokens": 900, "completion_tokens": 20, "prompt_tokens_details": {"cached_tokens": 800}},
+    }
+    reply = from_chat_completion(data)
+    assert reply.text == "Let me check."  # inline reasoning is never spoken
+    assert reply.tool_calls == [
+        {"type": "tool_use", "id": "abc123xyz", "name": "lookup_hotel_info", "input": {"section_ids": ["pets"]}}
+    ]
+    assert reply.stop_reason == "tool_use"
+    assert reply.usage == {"input_tokens": 900, "output_tokens": 20, "cache_read_input_tokens": 800}
+
+
+def test_rate_limits_are_retried_and_the_request_shape_is_right(monkeypatch):
+    sent, sleeps = [], []
+
+    def handler(request):
+        sent.append(json.loads(request.content))
+        if len(sent) == 1:
+            return httpx.Response(429, headers={"retry-after": "1.5"}, json={"message": "slow down"})
+        return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": "Hi!"}}]})
+
+    tools = [{"name": "end_call", "description": "Hang up.", "input_schema": {"type": "object", "properties": {}}}]
+    reply = chat_adapter(handler, monkeypatch, sleeps).complete(
+        system=[{"type": "text", "text": "s"}], messages=[{"role": "user", "content": "hello"}], tools=tools
+    )
+    assert reply.text == "Hi!" and sleeps == [1.5]
+    assert sent[1]["model"] == "mistral-small-latest"
+    assert sent[1]["tools"] == [
+        {
+            "type": "function",
+            "function": {"name": "end_call", "description": "Hang up.", "parameters": tools[0]["input_schema"]},
+        }
+    ]
+
+
+def test_bad_credentials_and_missing_keys_are_clear(monkeypatch):
+    with pytest.raises(LLMError) as raised:
+        chat_adapter(lambda request: httpx.Response(401, json={"message": "Unauthorized"}), monkeypatch).check()
+    assert raised.value.kind == "auth"
+
+    monkeypatch.delenv("MISTRAL_API_KEY")
+    with pytest.raises(LLMError) as raised:
+        OpenAICompatibleLLM(load_property("juniper-house", llm_profile="mistral").llm)
+    assert raised.value.kind == "auth" and "MISTRAL_API_KEY" in str(raised.value)
+
+
+def test_the_engine_runs_a_tool_round_trip_through_the_chat_adapter(env, clock, monkeypatch):
+    from agent.engine import Agent
+    from agent.prompt import render_system_prompt
+
+    requests = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        requests.append(body)
+        if len(requests) == 1:
+            arguments = '{"section_ids": ["parking"]}'
+            call = {
+                "id": "k3J9x2LpQ",
+                "type": "function",
+                "function": {"name": "lookup_hotel_info", "arguments": arguments},
+            }
+            choice = {"finish_reason": "tool_calls", "message": {"content": "", "tool_calls": [call]}}
+        else:
+            choice = {"finish_reason": "stop", "message": {"content": "Parking is $20 a night."}}
+        return httpx.Response(200, json={"choices": [choice]})
+
+    agent = Agent(
+        config=env.config, llm=chat_adapter(handler, monkeypatch), toolbox=env.toolbox, session=env.session,
+        channel=env.channel, handoff=env.handoff, static_prompt=render_system_prompt(env.config, env.kb), now=clock.now,
+    )  # fmt: skip
+    agent.caller_said("How much is parking?")
+    assert env.channel.said == ["Parking is $20 a night."]
+    tool_message = requests[1]["messages"][-1]
+    assert tool_message["role"] == "tool" and tool_message["tool_call_id"] == "k3J9x2LpQ"
+    assert "$20 per night" in tool_message["content"]
