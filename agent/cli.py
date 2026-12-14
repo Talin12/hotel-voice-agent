@@ -135,8 +135,10 @@ def main() -> None:
     print(f"{DIM}Call ended ({session.end_reason}). Full log: {session.log_path}{RESET}")
 
 
-def _model_help(settings, exc: Exception) -> str:
-    if settings.provider == "anthropic":
+def _model_help(settings, exc: LLMError) -> str:
+    if exc.kind == "billing":
+        hint = "Activate a plan for the key in the provider's console (on Mistral: the free Experiment plan)."
+    elif settings.provider == "anthropic":
         hint = "Add ANTHROPIC_API_KEY to .env (or run `ant auth login`), or use a free profile: LLM_PROFILE=mistral."
     elif settings.api_key_env:
         hint = f"Check {settings.api_key_env} in .env."

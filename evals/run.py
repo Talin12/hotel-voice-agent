@@ -125,20 +125,27 @@ def run_scenario(
     caller = make_caller(scenario.persona, make_llm(config.llm))
 
     agent.greet()
+    errors = []
     for _ in range(scenario.max_turns):
-        line, caller_done = caller.reply(channel.heard())
+        try:
+            line, caller_done = caller.reply(channel.heard())
+        except LLMError as exc:
+            errors.append(f"simulated caller: {exc}")
+            break
         channel.transcript.append(("caller", line))
         agent.caller_said(line, confidence=scenario.confidence)
         if session.ended or caller_done:
             break
 
+    errors += [f"agent: {e['message']}" for e in session.events if e["event"] == "llm_error"]
     record = CallRecord(session=session, said=[t for who, t in channel.transcript if who == "agent"], pms=pms)
     checks = [{"check": c.description, "passed": bool(c.passed(record))} for c in scenario.checks]
     usage = [e["usage"] for e in session.events if e["event"] == "llm_reply"]
     return {
         "scenario": scenario.name,
         "covers": scenario.covers,
-        "passed": all(c["passed"] for c in checks),
+        "passed": not errors and all(c["passed"] for c in checks),
+        "errors": errors,
         "checks": checks,
         "transcript": channel.transcript,
         "model_calls": len(usage),
@@ -179,6 +186,8 @@ def main() -> None:
             result = run_scenario(scenario, Path(workdir), llm_profile=profile, model=args.model)
         results.append(result)
         print(f"{'PASS' if result['passed'] else 'FAIL'}  {scenario.name:<28} {scenario.covers}")
+        for error in result["errors"]:
+            print(f"        ! {error}")
         for check in result["checks"]:
             if not check["passed"]:
                 print(f"        x {check['check']}")

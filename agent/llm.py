@@ -66,8 +66,13 @@ class AnthropicLLM:
             raise LLMError("auth", str(exc)) from exc
 
     def check(self) -> None:
-        """Prove the credentials work before a call starts. Listing models is free."""
-        self._call(lambda: self.client.models.list(limit=1))
+        """A tiny request before the call starts. Unlike listing models, it also proves the account
+        has credit and the model name is right."""
+        self._call(
+            lambda: self.client.messages.create(
+                model=self.settings.model, max_tokens=16, messages=[{"role": "user", "content": "Say OK."}]
+            )
+        )
 
     def complete(self, *, system: list[dict], messages: list[dict], tools: list[dict]) -> Reply:
         started = time.monotonic()
@@ -141,7 +146,9 @@ class OpenAICompatibleLLM:
         self.http = http or httpx.Client(base_url=settings.base_url, headers=headers, timeout=settings.timeout_seconds)
 
     def check(self) -> None:
-        self._request("GET", "/models")
+        """A one-line completion: proves the key, the plan (listing models works without one) and the model."""
+        body = {"model": self.settings.model, "max_tokens": 5, "messages": [{"role": "user", "content": "Say OK."}]}
+        self._request("POST", "/chat/completions", json=body)
 
     def complete(self, *, system: list[dict], messages: list[dict], tools: list[dict]) -> Reply:
         started = time.monotonic()
@@ -176,6 +183,10 @@ class OpenAICompatibleLLM:
             if response.status_code in (401, 403):
                 raise LLMError(
                     "auth", f"{self.settings.profile!r} profile rejected the credentials ({response.status_code})"
+                )
+            if response.status_code == 402:
+                raise LLMError(
+                    "billing", f"the key works but its account has no active plan or budget: {response.text[:200]}"
                 )
             if response.status_code == 429:
                 raise LLMError("rate_limited", response.text[:300])
