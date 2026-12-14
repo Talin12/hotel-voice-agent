@@ -2,7 +2,7 @@ PYTHON ?= python3
 VENV := .venv
 BIN := $(VENV)/bin
 
-.PHONY: setup seed up call eval pms payments test lint race help clean
+.PHONY: setup seed up call eval pms payments test lint race voices help clean
 
 setup: ## Create the virtualenv and install everything
 	@$(PYTHON) -c 'import sys; assert sys.version_info >= (3, 11), "Python 3.11+ is required (try: make setup PYTHON=python3.12)"'
@@ -38,6 +38,9 @@ lint: ## Lint and format check
 
 race: ## Many callers, one room, over HTTP against a 4-process PMS
 	$(BIN)/python scripts/race_demo.py
+
+voices: ## List Cartesia voices for June (needs CARTESIA_API_KEY); hear one with scripts/voices.py --hear ID
+	$(BIN)/python scripts/voices.py
 
 help: ## List the targets
 	@grep -E '^[a-z]+:.*## ' Makefile | sed 's/:.*## /\t/'

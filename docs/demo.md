@@ -17,8 +17,11 @@ make up          # leave running
 * Hand-offs transfer only while a department is open: the front desk 7 AM to 11 PM Pacific (8:30 PM
   to 12:30 PM IST), the reservations office weekdays 9 AM to 5 PM Pacific. Outside those hours June
   takes a message instead, which is also a clean hand-off to show.
-* You can speak every line with the microphone or type it. Speaking shows the voice; typing is
-  steadier if the room is noisy.
+* Turn the microphone on once per call and just talk: it stays off while June answers and listens
+  again when she's done. Pressing it while she talks cuts in. Typing is steadier if the room is
+  noisy. With two windows, keep the mic on in only one of them at a time.
+* June's voice comes from Cartesia when `CARTESIA_API_KEY` is in `.env`; check that the first
+  line sounds natural before you record (otherwise Chrome's voices read her lines).
 
 ## 1. What this is (0:00 to 0:45)
 

@@ -8,6 +8,7 @@ import time
 
 from fastapi.testclient import TestClient
 
+from agent.voice import VoiceError
 from agent.webapp import _stream, create_app
 from payments.app import create_app as create_payments_app
 from tests.fakes import calls, says
@@ -39,11 +40,22 @@ class DepositCall:
         return says(f"All set, paid with the {result['card']}.")
 
 
-def console(env, monkeypatch, tmp_path, llm):
+def console(env, monkeypatch, tmp_path, llm, voice=None):
     monkeypatch.chdir(tmp_path)  # no .env here, and call logs land in tmp_path/var
     app = create_app(connect=lambda services: (env.pms_client, env.payments_client), make_llm=lambda s: llm,
-                     check_model=False)  # fmt: skip
+                     make_voice=lambda settings: voice, check_model=False)  # fmt: skip
     return TestClient(app), app
+
+
+class FakeVoice:
+    def __init__(self, fail=None):
+        self.made, self.fail = [], fail
+
+    def synthesize(self, text):
+        if self.fail:
+            raise VoiceError(self.fail)
+        self.made.append(text)
+        return b"mp3:" + text.encode()
 
 
 def events_until(call, kind, timeout=10.0):
@@ -78,6 +90,30 @@ def test_a_call_with_a_deposit_through_the_console(env, monkeypatch, tmp_path):
 
     client.post(f"/api/calls/{call_id}/hangup")
     assert events_until(call, "ended")[-1]["reason"] == "caller hung up"
+
+
+def test_june_speaks_with_the_servers_voice_when_one_is_configured(env, monkeypatch, tmp_path):
+    voice = FakeVoice()
+    client, _ = console(env, monkeypatch, tmp_path, DepositCall(), voice=voice)
+    assert client.post("/api/calls").json()["voice"] == "server"
+    for _ in range(2):
+        spoken = client.post("/api/speech", json={"text": "Thank you for calling."})
+        assert spoken.headers["content-type"] == "audio/mpeg" and spoken.content == b"mp3:Thank you for calling."
+    assert voice.made == ["Thank you for calling."]  # a repeated line, like the greeting, is made once
+
+
+def test_without_a_server_voice_the_page_uses_the_browsers(env, monkeypatch, tmp_path):
+    client, _ = console(env, monkeypatch, tmp_path, DepositCall())
+    assert client.post("/api/calls").json()["voice"] == "browser"
+    assert client.post("/api/speech", json={"text": "Hello."}).status_code == 404
+
+
+def test_a_failing_voice_says_why_so_the_page_can_switch_to_the_browsers(env, monkeypatch, tmp_path):
+    client, _ = console(
+        env, monkeypatch, tmp_path, DepositCall(), voice=FakeVoice(fail="the Cartesia account is out of credits")
+    )
+    answer = client.post("/api/speech", json={"text": "Hello."})
+    assert answer.status_code == 502 and answer.json()["detail"] == "the Cartesia account is out of credits"
 
 
 def test_events_stream_as_server_sent_events_until_the_call_ends():

@@ -17,9 +17,10 @@ import queue
 import threading
 import traceback
 from collections.abc import AsyncIterator, Callable
+from functools import lru_cache
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -34,6 +35,7 @@ from .llm import LLMError, build_llm
 from .prompt import render_system_prompt
 from .session import CallSession
 from .tools import Toolbox
+from .voice import VoiceError, build_voice
 
 INDEX_PAGE = Path(__file__).parent / "static" / "index.html"
 KEYPAD_TIMEOUT_SECONDS = 300
@@ -43,6 +45,10 @@ CALLER_ID = "+1 707 555 0199"
 class SayRequest(BaseModel):
     text: str = Field(min_length=1, max_length=1000)
     confidence: float | None = Field(default=None, ge=0, le=1, description="The speech recognizer's score.")
+
+
+class SpeechRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=1500)
 
 
 class CardRequest(BaseModel):
@@ -158,6 +164,7 @@ def create_app(
     *,
     connect: Callable = connect_services,
     make_llm: Callable = build_llm,
+    make_voice: Callable = build_voice,
     check_model: bool = True,
 ) -> FastAPI:
     _load_dotenv(Path(".env"))
@@ -166,6 +173,7 @@ def create_app(
     static_prompt = render_system_prompt(config, kb)
     calls: dict[str, CallRunner] = {}
     model_ok = {"checked": not check_model}
+    voice = make_voice(config.voice)  # None: the page speaks with the browser's own voices
 
     app = FastAPI(title=f"{config.property.name}: phone console", docs_url=None, redoc_url=None)
     app.state.calls = calls  # for tests and debugging
@@ -197,7 +205,22 @@ def create_app(
             "caller_id": CALLER_ID,
             "payments_url": config.services.payments_url,
             "unclear_below": config.speech.low_confidence_below,
+            "voice": "server" if voice else "browser",
         }
+
+    @lru_cache(maxsize=256)
+    def spoken(text: str) -> bytes:
+        return voice.synthesize(text)  # the greeting and other repeated lines are made once
+
+    @app.post("/api/speech")
+    def speech(body: SpeechRequest) -> Response:
+        """One of June's lines as MP3, from the configured voice provider."""
+        if voice is None:
+            raise HTTPException(404, "No server voice is configured; the page uses the browser's voices.")
+        try:
+            return Response(content=spoken(body.text), media_type="audio/mpeg")
+        except VoiceError as exc:
+            raise HTTPException(502, str(exc)) from exc
 
     @app.get("/api/calls/{call_id}/events")
     async def events(call_id: str) -> StreamingResponse:

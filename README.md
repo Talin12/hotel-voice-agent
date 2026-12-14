@@ -3,8 +3,9 @@
 A phone agent for a fictional 20-room boutique hotel. It answers questions from the hotel's own
 knowledge base, books, changes and cancels reservations in a PMS built here, takes deposits through
 a mock payment gateway (declines and timeouts included), and hands callers to staff when it should.
-You call it from a small browser console, by voice (Chrome's built-in speech recognition and
-voices, no keys) or by typing; the same call runs in the terminal too. The conversation engine
+You call it from a small browser console, by voice or by typing: Chrome's speech recognition
+hears you, and June answers in a natural Cartesia voice (or Chrome's own voices, with no key). The
+same call runs in the terminal too. The conversation engine
 doesn't know it isn't a phone line, and [Voice](#voice-what-id-swap-in) says what plugs in for
 telephony.
 
@@ -22,14 +23,14 @@ telephony.
 
 ## Quickstart (under 10 minutes)
 
-Needs Python 3.11+ and, for the live agent only, a model: Claude by default, or a free one (below).
+Needs Python 3.11+ and, for the live agent only, a model: Claude by default, or another (below).
 
 ```bash
 make setup                 # virtualenv + dependencies (about a minute)
-make test                  # 115 tests: no API key, no running services needed
+make test                  # 127 tests: no API key, no running services needed
 make race                  # 20 callers race for the last room against a 4-process PMS, over HTTP
 
-cp .env.example .env       # add ANTHROPIC_API_KEY (or run `ant auth login`), or a free Mistral key (below)
+cp .env.example .env       # add ANTHROPIC_API_KEY (or run `ant auth login`); CARTESIA_API_KEY for June's voice
 make seed                  # demo data for the next 30 nights; prints demo reservations and free rooms
 make up                    # PMS :8001, payments :8002 and the phone console on http://localhost:8000
                            # open http://localhost:8000 and click "Call the hotel"
@@ -37,14 +38,20 @@ make call                  # or call from a second terminal instead of the brows
 make eval                  # the scenarios below with simulated callers against the real model (a few cents)
 ```
 
-**No paid key?** The agent isn't tied to one provider. Each hotel's config has named model
-profiles: `claude` (the default), `mistral` and `local`. For a free run, create a key on Mistral's
-free Experiment plan at console.mistral.ai and put `MISTRAL_API_KEY=...` and `LLM_PROFILE=mistral`
-in `.env`. `LLM_PROFILE=local` runs fully offline against Ollama (`ollama pull qwen3:8b`), slower
-and weaker at tool use.
+**Another model?** The agent isn't tied to one provider. Each hotel's config has named model
+profiles: `claude` (the default), `mistral` and `local`. `LLM_PROFILE=mistral` with
+`MISTRAL_API_KEY` uses Mistral's API (in December 2026 a key without a paid plan was refused with
+a 402). `LLM_PROFILE=local` runs free and fully offline against Ollama (`ollama pull qwen3:8b`),
+slower and weaker at tool use.
 
-**In the console** (best in Chrome), press the microphone and talk, or type. June's replies are
-read aloud, and talking over her stops her, as on a real line. "Bad line" marks what you say as
+**June's voice.** With `CARTESIA_API_KEY` in `.env` (a free key from play.cartesia.ai covers
+testing and a demo), June speaks with Cartesia's Sonic model; without one, Chrome's voices read
+her lines. `python scripts/voices.py` lists voices and `--hear VOICE_ID` plays one, to choose the
+`voice_id` in `property.yaml`.
+
+**In the console** (best in Chrome), turn the microphone on once and talk, as on a phone: it
+stays off while June answers and listens again when she's done. Pressing it while she's talking
+cuts in; pressing it otherwise turns it off. You can also type. "Bad line" marks what you say as
 hard to hear; "Show what June does" lists each tool she used under the line that triggered it
 (click one for the raw data). When she takes a deposit, a secure keypad opens: the card goes from
 the page straight to the payment gateway, and only a token reaches the agent. Test cards:
@@ -87,12 +94,12 @@ not depend on the model behaving is enforced in the tool layer or the PMS, not t
 ```
 agent/        engine.py (turn loop) · tools.py (tools + guards) · deposits.py (money flows) · llm.py (models)
               prompt.py + prompts/system.md.j2 · config.py · kb.py · handoff.py · session.py
-              webapp.py + static/index.html (browser console) · cli.py (terminal call)
+              webapp.py + static/index.html (browser console) · voice.py (June's voice) · cli.py (terminal call)
 pms/          service.py (availability, booking, holds, payments, the race) · app.py (HTTP) · schema.sql · seed.py
 payments/     service.py (tokens, charges, refunds, failure simulation) · app.py · cards.py
 properties/   juniper-house/property.yaml (agent config) · juniper-house/kb/*.md (knowledge base)
 evals/        simulated-caller scenarios against the real model
-tests/        115 tests, all offline: races, payments, tools, engine, model adapters, the console, the eval harness
+tests/        127 tests, all offline: races, payments, tools, engine, model adapters, the console, the eval harness
 ```
 
 ## The seven scenarios
@@ -111,7 +118,7 @@ tests/        115 tests, all offline: races, payments, tools, engine, model adap
 checks look at evidence: which tools ran with what, which knowledge-base sections were fetched,
 and what the PMS holds afterwards, not just wording.
 
-**Latest eval run:** 10/10 on Claude Haiku 5.5 (14 December 2026): about 660K prompt tokens, 97%
+**Latest eval run:** 10/10 on Claude Haiku 5.5 (14 December 2026): about 640K prompt tokens, 96%
 of them served from cache, for a few cents. The first run scored 9/10: on the bad-line scenario the
 agent booked a room after filling in a letter of the caller's name it never heard. That led to two
 rules in code: nothing is booked, charged, changed or cancelled on a turn heard unclearly, and after
@@ -129,7 +136,8 @@ and its [`kb/`](properties/juniper-house/kb/). A second hotel is a second folder
 | In `property.yaml` | Examples |
 |---|---|
 | Persona | agent name, greeting, the fixed fallback line, languages (English, Spanish) |
-| Model | named profiles, chosen by `use` or `LLM_PROFILE`: `claude` (Haiku 5.5, `effort: medium`), `mistral` (free plan), `local` (Ollama); max tool rounds per turn |
+| Model | named profiles, chosen by `use` or `LLM_PROFILE`: `claude` (Haiku 5.5, `effort: medium`), `mistral`, `local` (Ollama); max tool rounds per turn |
+| Voice | `cartesia` (Sonic 3.6, a voice id, speed) or `browser`; used by the console |
 | What the AI may do on its own | book (up to 4 rooms per call), change and cancel only before the free-cancellation deadline, 3 deposit attempts, 3 verification attempts |
 | Hand-off | departments with transfer numbers and opening hours, the unclear-turn limit, the list of reasons to hand off (rendered into the prompt) |
 | Speech and services | the low-confidence threshold, PMS and gateway URLs, timeouts, the payment reconcile window |
@@ -428,7 +436,7 @@ still, but more likely to skip a lookup in a long prompt, so the config uses `me
 `make eval` is how to decide. Moving to Sonnet or Opus is one line in `property.yaml`.
 
 **Not tied to one provider.** The engine speaks Anthropic's message format, and a second adapter
-translates it to and from OpenAI-style chat completions, so Mistral's free plan or a local model
+translates it to and from OpenAI-style chat completions, so Mistral or a local model
 can drive the same agent, prompt and tools with a config change (the `mistral` and `local`
 profiles). Claude gets the most out of the design: the prompt cache, thinking blocks replayed, and
 operator notes in their own `system` role. On the chat-completions path, notes are attached to the
@@ -449,12 +457,13 @@ async version (see below).
 **Built deeply:** the PMS's booking logic and its race (three layers, tested with threads,
 processes, overlapping stays and random concurrent traffic, plus the HTTP race demo); deposits and
 refunds including declines, timeouts, lost holds and refund failures; the tool guards; the prompt
-and per-property config structure; the fail-safe paths; 115 offline tests, including the real
+and per-property config structure; the fail-safe paths; 127 offline tests, including the real
 Anthropic SDK run against a mock transport, and simulated-caller evals for every scenario.
 
 **Stubbed or simplified, knowingly:**
-* **Telephony.** Voice runs in the browser with Chrome's speech recognition and voices; there is
-  no phone number, streaming STT/TTS or real barge-in handling. See below for what plugs in.
+* **Telephony.** Voice runs in the browser: Chrome's speech recognition in, Cartesia's voice (or
+  Chrome's) out, one whole line at a time. There is no phone number and no streaming STT/TTS, and
+  cutting in is a button press rather than voice detection. See below for what plugs in.
 * **One rate plan.** No packages, no advance-purchase rates, no length-of-stay pricing.
 * **No room assignment or housekeeping.** The PMS sells room types; assignment happens at check-in.
 * **Deposits only at booking time.** A later change reprices the stay but never takes or refunds
@@ -508,10 +517,13 @@ Cloudbeds) behind the same client interface.
 
 ### Voice: what I'd swap in
 
-The browser console already talks: Chrome's speech recognition supplies each final transcript with
-a confidence score (low scores trigger the same unclear-line handling), its voices read June's
-replies, and talking over her cancels them. That shows the conversation design, not production
-audio. The engine takes `caller_said(text, confidence)` and speaks through `Channel.say()`. For a
+The browser console already talks. Chrome's speech recognition supplies each final transcript with
+a confidence score (low scores trigger the same unclear-line handling). June's lines go to the
+console's server, which gets an MP3 from Cartesia Sonic (the key stays on the server; repeated
+lines such as the greeting are made once), and the page plays them in order, then reopens the mic.
+Without a key, Chrome's voices read her lines; if Cartesia fails mid-call, the page switches to
+Chrome's voice for the rest of that call rather than alternating. That shows the conversation
+design, not production audio. The engine takes `caller_said(text, confidence)` and speaks through `Channel.say()`. For a
 phone line:
 telephony via Twilio Media Streams or LiveKit SIP; streaming STT (Deepgram Nova) providing interim
 results, endpointing and a confidence for each final transcript; streaming TTS (ElevenLabs Flash or

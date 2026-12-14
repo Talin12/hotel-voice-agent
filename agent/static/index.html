@@ -118,6 +118,11 @@
   }
   .mic svg { width: 1.15rem; height: 1.15rem; }
   .mic[aria-pressed="true"] { background: var(--berry); color: #fff; }
+  .mic.listening { box-shadow: 0 0 0 4px var(--bloom); }
+  @media (prefers-reduced-motion: no-preference) {
+    .mic.listening { animation: listening 1.6s ease-in-out infinite; }
+    @keyframes listening { 50% { box-shadow: 0 0 0 8px color-mix(in srgb, var(--bloom) 45%, transparent); } }
+  }
 
   dialog#keypad {
     width: min(27rem, 92vw); padding: 1.6rem 1.75rem 1.4rem;
@@ -170,7 +175,7 @@
   <section class="welcome" id="welcome">
     <h2>Ring the front desk</h2>
     <p>June answers the phone at The Juniper House. She answers questions about the hotel, books and changes rooms in the hotel's system, takes deposits on a secure keypad, and passes you to staff when she should.</p>
-    <p class="try">Speak with your microphone in Chrome, or type. Things to try: ask about parking or pets, book the suite for the coming weekend, or change booking 482913 for Maria Alvarez.</p>
+    <p class="try">Turn on the microphone in Chrome and talk as you would on the phone: it listens again after each of June's replies. Or type. Things to try: ask about parking or pets, book the suite for the coming weekend, or change booking 482913 for Maria Alvarez.</p>
     <p class="problem" id="problem" role="alert"></p>
     <button class="button primary" id="call">Call the hotel</button>
   </section>
@@ -179,7 +184,7 @@
 <footer class="dock" id="dock" hidden>
   <div class="dock-inner">
     <form class="say" id="say-form">
-      <button type="button" class="mic" id="mic" aria-pressed="false" aria-label="Speak to June" title="Speak to June">
+      <button type="button" class="mic" id="mic" aria-pressed="false" aria-label="Turn the microphone on" title="Turn the microphone on">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
       </button>
       <input id="say" autocomplete="off" placeholder="Say something to June" aria-label="What you say to June">
@@ -223,8 +228,8 @@ const script = $("script");
 let call = null;            // the call the server started: ids, names, the gateway's address
 let events = null;          // the stream of what happens on the call
 let lastReplyMs = null;     // how long June's model took for the line about to be spoken
-let recognizer = null;
-let voice = null;
+let live = false;           // the call is connected
+let juneBusy = false;       // June is working on a reply
 
 // ---------------------------------------------------------------- the call
 
@@ -241,6 +246,7 @@ async function startCall() {
     return;
   }
   call = body;
+  live = true;
   $("welcome").remove();
   $("dock").hidden = false;
   $("hangup").hidden = false;
@@ -253,8 +259,8 @@ async function startCall() {
 
 function handle(event) {
   switch (event.type) {
-    case "busy": setStatus("June is thinking"); break;
-    case "ready": setStatus("On the line"); break;
+    case "busy": juneBusy = true; showState(); break;
+    case "ready": juneBusy = false; showState(); maybeListen(); break;
     case "model": lastReplyMs = event.ms; break;
     case "agent": addTurn("june", "June", event.text); speak(event.text); break;
     case "tool": addDirection(describe(event), event, kindOf(event)); break;
@@ -270,16 +276,33 @@ function handle(event) {
 
 async function say(text, confidence = null) {
   text = text.trim();
-  if (!text || !call) return;
+  if (!text || !live) return;
   if ($("bad-line").checked) confidence = 0.35;
   const unclear = confidence !== null && confidence < call.unclear_below;
   addTurn("caller", "You", text, unclear);
   $("say").value = "";
-  await post(`/api/calls/${call.call_id}/say`, { text, confidence });
+  await sendTurn("say", { text, confidence });
+}
+
+async function staySilent() {
+  if (!live) return;
+  addTurn("caller", "You", "(silence)");
+  await sendTurn("silence");
+}
+
+async function sendTurn(kind, body = {}) {
+  stopSpeaking();   // talking over June stops her, as on a real line
+  stopListening();
+  juneBusy = true;  // until the server says she's ready again
+  showState();
+  const response = await post(`/api/calls/${call.call_id}/${kind}`, body);
+  if (!response.ok) { juneBusy = false; showState(); }
 }
 
 function endCall(reason) {
   events?.close();
+  live = false;
+  micOn = false;
   stopListening();
   $("dock").hidden = true;
   $("hangup").hidden = true;
@@ -417,7 +440,7 @@ function openKeypad(amount) {
   $("card-number").value = "";
   $("keypad-error").textContent = "";
   addNote(`Secure keypad opened for the ${amount} deposit`, "money");
-  speechSynthesis.cancel();
+  stopListening();
   $("keypad").showModal();
   $("card-number").focus();
 }
@@ -452,46 +475,168 @@ async function cancelKeypad() {
   await post(`/api/calls/${call.call_id}/card`, { cancel: true });
 }
 
-// ---------------------------------------------------------------- voice (Chrome's built-in speech)
+// ---------------------------------------------------------------- voice
 
+// Talking to June works like a phone call. Once the mic is on it stays on: it listens, sends what
+// you said, stays shut while June answers (so it can't hear her), and listens again when she's done.
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-
-function chooseVoice() {
-  const voices = speechSynthesis.getVoices();
-  const liked = ["Samantha", "Google US English", "Ava", "Allison"];
-  voice = liked.map((name) => voices.find((v) => v.name.includes(name))).find(Boolean)
-       || voices.find((v) => v.lang === "en-US") || null;
-}
+const player = new Audio();
+let micOn = false;        // the caller turned the mic on for the call
+let recognizer = null;    // listening right now
+let speaking = false;     // one of June's lines is playing
+let lines = [];           // June's lines waiting their turn, each with its audio on the way
+let cutOff = 0;           // bumped when June is interrupted, so what was queued is dropped
+let quickEnds = 0;        // listening that stopped at once with nothing heard, in a row
+let browserVoice = null;  // Chrome's voice, used when the server has none: picked once per page
+let utterance = null;     // the line Chrome is reading; held so its "end" event isn't lost to garbage collection
 
 function speak(text) {
-  if (!$("read-aloud").checked || !("speechSynthesis" in window)) return;
-  const line = new SpeechSynthesisUtterance(text);
-  if (voice) line.voice = voice;
-  speechSynthesis.speak(line);
+  if (!$("read-aloud").checked) return;
+  // Ask for the audio now, so it's ready by the time the line before it ends.
+  lines.push({ text, audio: call.voice === "server" ? naturalVoice(text) : null });
+  if (!speaking) playNext();
+}
+
+async function playNext() {
+  const line = lines.shift();
+  speaking = Boolean(line);
+  showState();
+  if (!line) return maybeListen();
+  const turn = cutOff;
+  let moved = false;
+  const next = () => { if (!moved && turn === cutOff) { moved = true; playNext(); } };
+  const audio = await line.audio;
+  if (turn !== cutOff) return;
+  if (audio && call.voice === "server") {
+    URL.revokeObjectURL(player.src);
+    player.src = URL.createObjectURL(audio);
+    player.onended = next;
+    player.onerror = next;
+    player.play().catch(next);
+    return;
+  }
+  await voicesLoaded;
+  if (turn !== cutOff) return;
+  if (!("speechSynthesis" in window)) return next();
+  utterance = new SpeechSynthesisUtterance(line.text);
+  utterance.lang = "en-US";
+  utterance.voice = browserVoice;
+  utterance.onend = next;
+  utterance.onerror = next;
+  speechSynthesis.speak(utterance);
+}
+
+async function naturalVoice(text) {
+  try {
+    const response = await post("/api/speech", { text });
+    if (!response.ok) {
+      const problem = await response.json().catch(() => ({}));
+      throw new Error(problem.detail || `the voice service answered ${response.status}`);
+    }
+    return await response.blob();
+  } catch (problem) {
+    if (call.voice === "server") {
+      call.voice = "browser";  // one voice for the rest of the call, never back and forth
+      addNote(`June's natural voice isn't working (${problem.message}), so Chrome's voice reads the rest of this call.`);
+    }
+    return null;
+  }
+}
+
+function stopSpeaking() {
+  cutOff += 1;
+  lines = [];
+  speaking = false;
+  player.pause();
+  // Only when something is playing or queued: after a cancel() with nothing to stop, Chrome
+  // silently skips the next line it is given.
+  if ("speechSynthesis" in window && (speechSynthesis.speaking || speechSynthesis.pending)) speechSynthesis.cancel();
+}
+
+const voicesLoaded = new Promise((resolve) => {
+  if (!("speechSynthesis" in window)) return resolve();
+  const pick = () => {
+    const voices = speechSynthesis.getVoices();
+    if (!voices.length) return;
+    browserVoice ||= chooseBrowserVoice(voices);
+    resolve();
+  };
+  speechSynthesis.addEventListener("voiceschanged", pick);
+  pick();
+  setTimeout(resolve, 2000);  // the default voice rather than none, if the list never arrives
+});
+
+function chooseBrowserVoice(voices) {
+  // A voice on the computer itself: Chrome's online voices can drop out mid-call and fall back to another.
+  const local = voices.filter((v) => v.localService && v.lang.startsWith("en"));
+  const preferred = ["Samantha", "Ava", "Allison", "Susan", "Karen", "Moira", "Tessa", "Veena", "Serena", "Fiona"];
+  return preferred.map((name) => local.find((v) => v.name.startsWith(name))).find(Boolean)
+      || local.find((v) => v.default) || local[0] || null;
+}
+
+function toggleMic() {
+  if (!micOn) {
+    micOn = true;    // listens as soon as June has finished what she's saying
+  } else if (speaking) {
+    stopSpeaking();  // a press while June talks cuts in
+  } else {
+    micOn = false;
+    stopListening();
+  }
+  showState();
+  maybeListen();
+}
+
+function maybeListen() {
+  if (micOn && live && !recognizer && !juneBusy && !speaking && !$("keypad").open) listen();
 }
 
 function listen() {
-  if (recognizer) { recognizer.stop(); return; }
-  speechSynthesis.cancel();  // talking over June stops her, as on a real line
+  const started = Date.now();
+  let heard = false;
   recognizer = new Recognition();
   recognizer.lang = "en-US";
   recognizer.interimResults = true;
-  recognizer.onresult = (heard) => {
-    const result = heard.results[heard.results.length - 1];
+  recognizer.onresult = (event) => {
+    const result = event.results[event.results.length - 1];
     $("say").value = result[0].transcript;
-    if (result.isFinal) say(result[0].transcript, result[0].confidence || null);
+    if (result.isFinal && !heard) {
+      heard = true;
+      say(result[0].transcript, result[0].confidence || null);
+    }
   };
   recognizer.onerror = (problem) => {
-    if (problem.error === "not-allowed") addNote("The microphone is blocked for this page. Allow it in Chrome, or type instead.");
+    const stopper = {
+      "not-allowed": "The microphone is blocked for this page. Allow it from the icon in Chrome's address bar, or type instead.",
+      "audio-capture": "Chrome can't find a microphone. Connect one, or type instead.",
+      "network": "Chrome's speech recognition can't reach its service right now. Type instead, or turn the mic on again.",
+    }[problem.error];
+    if (stopper) { micOn = false; addNote(stopper); }
   };
-  recognizer.onend = stopListening;
+  recognizer.onend = () => {
+    recognizer = null;
+    // Chrome stops listening after a few quiet seconds, so listen again, unless it keeps stopping at once.
+    quickEnds = !heard && Date.now() - started < 1000 ? quickEnds + 1 : 0;
+    if (quickEnds >= 3) { micOn = false; addNote("The microphone keeps stopping. Turn it on again, or type."); }
+    showState();
+    maybeListen();
+  };
   recognizer.start();
-  $("mic").setAttribute("aria-pressed", "true");
+  showState();
 }
 
 function stopListening() {
-  recognizer = null;
-  $("mic").setAttribute("aria-pressed", "false");
+  recognizer?.abort();
+}
+
+function showState() {
+  if (!live) return;
+  setStatus(recognizer ? "Listening" : speaking ? "June is speaking" : juneBusy ? "June is thinking" : "On the line");
+  const label = !micOn ? "Turn the microphone on" : speaking ? "Interrupt June" : "Turn the microphone off";
+  $("mic").setAttribute("aria-pressed", String(micOn));
+  $("mic").setAttribute("aria-label", label);
+  $("mic").title = label;
+  $("mic").classList.toggle("listening", Boolean(recognizer));
 }
 
 // ---------------------------------------------------------------- small things
@@ -504,10 +649,10 @@ async function post(url, body = {}) {
 
 $("call").onclick = startCall;
 $("say-form").onsubmit = (submit) => { submit.preventDefault(); say($("say").value); };
-$("silence").onclick = () => { addTurn("caller", "You", "(silence)"); post(`/api/calls/${call.call_id}/silence`); };
-$("hangup").onclick = () => { speechSynthesis.cancel(); post(`/api/calls/${call.call_id}/hangup`); };
+$("silence").onclick = staySilent;
+$("hangup").onclick = () => { stopSpeaking(); post(`/api/calls/${call.call_id}/hangup`); };
 $("show-work").onchange = (change) => script.classList.toggle("hide-directions", !change.target.checked);
-$("read-aloud").onchange = (change) => { if (!change.target.checked) speechSynthesis.cancel(); };
+$("read-aloud").onchange = (change) => { if (!change.target.checked) { stopSpeaking(); showState(); maybeListen(); } };
 $("keypad-form").onsubmit = payWithCard;
 $("keypad").addEventListener("close", () => $("say").focus());
 $("keypad-cancel").onclick = cancelKeypad;
@@ -515,8 +660,7 @@ $("keypad").addEventListener("cancel", (escape) => { escape.preventDefault(); ca
 document.querySelectorAll("[data-card]").forEach((button) => {
   button.onclick = () => { $("card-number").value = button.dataset.card; $("card-number").focus(); };
 });
-if (Recognition) $("mic").onclick = listen; else $("mic").hidden = true;
-if ("speechSynthesis" in window) { chooseVoice(); speechSynthesis.onvoiceschanged = chooseVoice; }
+if (Recognition) $("mic").onclick = toggleMic; else $("mic").hidden = true;
 </script>
 </body>
 </html>

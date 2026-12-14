@@ -75,6 +75,23 @@ class SpeechSettings(BaseModel):
     low_confidence_below: float = Field(ge=0, le=1)
 
 
+class VoiceSettings(BaseModel):
+    """How June sounds in the browser console."""
+
+    provider: Literal["cartesia", "browser"]  # "browser": Chrome's built-in voices, no key needed
+    api_key_env: str | None = None
+    model: str | None = None
+    voice_id: str | None = None
+    language: str = "en"
+    speed: float = Field(default=1.0, ge=0.6, le=1.5)
+
+    @model_validator(mode="after")
+    def _complete(self) -> VoiceSettings:
+        if self.provider == "cartesia" and not (self.api_key_env and self.model):
+            raise ValueError("the cartesia voice needs api_key_env and model")
+        return self
+
+
 class ServiceSettings(BaseModel):
     pms_url: str
     payments_url: str
@@ -158,6 +175,7 @@ class PropertyConfig(BaseModel):
     agent: Persona
     llm: LLMSettings
     speech: SpeechSettings
+    voice: VoiceSettings
     services: ServiceSettings
     permissions: Permissions
     handoff: HandoffSettings
