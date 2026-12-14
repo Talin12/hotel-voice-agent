@@ -102,9 +102,11 @@ Window B, new call. Tick **Bad line**, then:
 * `The king one, yes, book it`
   Point at the phone-system notes, and at "Tried to book: line unclear": nothing is booked on a
   turn that was heard unclearly.
-* `Sorry, what?`
-  After two unclear turns June offers the front desk. `Yes please.` She hands off with a summary
-  for staff.
+* `Sorry, what?` That's the third unclear turn in a row, so the system tells June to offer the
+  front desk, and she does.
+* `Yes please.` With Bad line still ticked this is the fourth unclear turn, so the engine hands you
+  to the front desk itself: a fixed line, no model call, and a note for staff with your last words.
+  (Untick Bad line before saying it to see June hand off with her own summary instead.)
 
 ## 8. Under the hood (8:30 to 10:00)
 
