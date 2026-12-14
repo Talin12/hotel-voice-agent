@@ -73,7 +73,9 @@ def test_the_request_carries_caching_effort_and_the_operator_note():
     assert body["cache_control"] == {"type": "ephemeral"}  # automatic caching of the conversation
     assert body["system"][0]["cache_control"] == {"type": "ephemeral"}  # explicit breakpoint after the static prompt
     assert body["messages"][1] == {"role": "system", "content": request_args()["messages"][1]["content"]}
-    assert not {"temperature", "top_p", "top_k", "thinking"} & set(body)  # adaptive thinking is the default
+    assert not {"temperature", "top_p", "top_k"} & set(body)  # the model rejects sampling parameters
+    thinking = load_property("juniper-house").llm.thinking  # adaptive is the API's default, so it isn't sent
+    assert body.get("thinking") == ({"type": "disabled"} if thinking == "disabled" else None)
 
     assert reply.text == "Let me check that."
     assert reply.tool_calls == [RESPONSE["content"][2]]
@@ -122,6 +124,21 @@ def test_a_streamed_reply_hands_over_its_text_as_it_arrives_and_ends_as_the_same
                                  "input": {"section_ids": ["pets"]}}]  # fmt: skip
     assert reply.content[0] == {"type": "thinking", "thinking": "", "signature": "sig-abc"}  # replayed unchanged
     assert reply.first_text_ms is not None
+
+
+def test_thinking_can_be_switched_off_in_the_config():
+    sent = []
+
+    def handler(request):
+        sent.append(json.loads(request.content))
+        return httpx2.Response(200, json=RESPONSE)
+
+    llm = adapter(handler)
+    llm.settings = llm.settings.model_copy(update={"thinking": "disabled"})
+    llm.complete(**request_args())
+    llm.settings = llm.settings.model_copy(update={"thinking": "adaptive"})
+    llm.complete(**request_args())
+    assert sent[0]["thinking"] == {"type": "disabled"} and "thinking" not in sent[1]
 
 
 @pytest.mark.parametrize(

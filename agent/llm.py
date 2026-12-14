@@ -95,6 +95,7 @@ class AnthropicLLM:
             system=system,
             messages=messages,
             output_config={"effort": self.settings.effort},
+            **({"thinking": {"type": "disabled"}} if self.settings.thinking == "disabled" else {}),
             # Automatic caching of the growing conversation. Together with the marker on the
             # static system prompt, each turn re-reads everything before it from cache.
             cache_control={"type": "ephemeral"},

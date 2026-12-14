@@ -58,6 +58,10 @@ class LLMSettings(BaseModel):
     provider: Literal["anthropic", "openai_compatible"]
     model: str
     effort: Literal["low", "medium", "high"] = "medium"  # Claude only
+    # Claude only. "disabled" answers without thinking first: on a phone line that is the difference
+    # between June speaking after about half a second or after more than a second. Allowed on Haiku 5.5
+    # at effort high or below.
+    thinking: Literal["adaptive", "disabled"] = "adaptive"
     base_url: str | None = None  # openai_compatible only: the chat-completions API root
     api_key_env: str | None = None  # the environment variable holding the key; none for a local server
     max_tokens: int = Field(ge=256)

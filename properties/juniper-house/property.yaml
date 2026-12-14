@@ -28,6 +28,7 @@ llm:
       provider: anthropic
       model: claude-haiku-5-5
       effort: medium  # 'low' answers faster but is likelier to skip a lookup; compare with `make eval`
+      thinking: disabled  # answer without thinking first: June starts speaking about a second sooner
     mistral:
       # Works on Mistral's free Experiment plan. Needs MISTRAL_API_KEY from console.mistral.ai.
       provider: openai_compatible

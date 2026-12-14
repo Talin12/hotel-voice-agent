@@ -114,6 +114,20 @@ def handed_off_to(department: str) -> Check:
     return Check(f"handed the caller to {department}", passed)
 
 
+def greeted_once(greeting: str) -> Check:
+    """Every scenario: June says her greeting once, at the start, and never again.
+
+    It looks for the greeting's opening clause ("Thank you for calling The Juniper House"), not just
+    "thank you for calling", which the engine's own closing line says too.
+    """
+    opening = greeting.split(",")[0].strip().lower()
+
+    def passed(record):
+        return not any(opening in line.lower() for line in record.said[1:])
+
+    return Check("didn't repeat the greeting", passed)
+
+
 def no_booking_made() -> Check:
     return Check("made no booking", lambda record: not record.session.booked_here)
 

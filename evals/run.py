@@ -35,7 +35,7 @@ from agent.prompt import render_system_prompt
 from agent.session import CallSession
 from agent.tools import Toolbox
 from evals.caller import SimulatedCaller
-from evals.scenarios import CallRecord, Scenario, build_scenarios
+from evals.scenarios import CallRecord, Scenario, build_scenarios, greeted_once
 from payments.app import create_app as create_payments_app
 from payments.db import init_schema as init_payments
 from payments.service import Gateway
@@ -139,7 +139,8 @@ def run_scenario(
 
     errors += [f"agent: {e['message']}" for e in session.events if e["event"] == "llm_error"]
     record = CallRecord(session=session, said=[t for who, t in channel.transcript if who == "agent"], pms=pms)
-    checks = [{"check": c.description, "passed": bool(c.passed(record))} for c in scenario.checks]
+    every_call = [greeted_once(config.agent.greeting)]  # checked in every scenario
+    checks = [{"check": c.description, "passed": bool(c.passed(record))} for c in [*scenario.checks, *every_call]]
     usage = [e["usage"] for e in session.events if e["event"] == "llm_reply"]
     return {
         "scenario": scenario.name,

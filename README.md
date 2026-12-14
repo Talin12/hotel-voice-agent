@@ -29,7 +29,7 @@ Needs Python 3.11+ and, for the live agent only, a model: Claude by default, or 
 
 ```bash
 make setup                 # virtualenv + dependencies (about a minute)
-make test                  # 141 tests: no API key, no running services needed
+make test                  # 142 tests: no API key, no running services needed
 make race                  # 20 callers race for the last room against a 4-process PMS, over HTTP
 
 cp .env.example .env       # ANTHROPIC_API_KEY (or `ant auth login`); CARTESIA_ and DEEPGRAM_API_KEY for voice
@@ -48,7 +48,8 @@ slower and weaker at tool use.
 
 **Voice keys (optional).** `CARTESIA_API_KEY` (a free key from play.cartesia.ai covers testing
 and a demo) gives June her streamed Sonic voice; `DEEPGRAM_API_KEY` (free credit at
-console.deepgram.com, no card) keeps the line open so you can talk over her. Each falls back on
+console.deepgram.com, no card; create the key with the **Member** role, because the default role
+can't mint the short-lived tokens the page connects with) keeps the line open so you can talk over her. Each falls back on
 its own: no Cartesia key means Chrome's voices; no Deepgram key means Chrome's recognizer, which
 listens only between June's lines. `make voices` lists Cartesia voices to choose the `voice_id` in
 `property.yaml`.
@@ -105,7 +106,7 @@ pms/          service.py (availability, booking, holds, payments, the race) · a
 payments/     service.py (tokens, charges, refunds, failure simulation) · app.py · cards.py
 properties/   juniper-house/property.yaml (agent config) · juniper-house/kb/*.md (knowledge base)
 evals/        simulated-caller scenarios against the real model
-tests/        141 tests, all offline: races, payments, tools, engine, model adapters, the console, the eval harness
+tests/        142 tests, all offline: races, payments, tools, engine, model adapters, the console, the eval harness
 ```
 
 ## The seven scenarios
@@ -124,13 +125,14 @@ tests/        141 tests, all offline: races, payments, tools, engine, model adap
 checks look at evidence: which tools ran with what, which knowledge-base sections were fetched,
 and what the PMS holds afterwards, not just wording.
 
-**Latest eval run:** 10/10 on Claude Haiku 5.5 (14 December 2026): about 640K prompt tokens, 96%
-of them served from cache, for a few cents. The first run scored 9/10: on the bad-line scenario the
-agent booked a room after filling in a letter of the caller's name it never heard. That led to two
-rules in code: nothing is booked, charged, changed or cancelled on a turn heard unclearly, and after
-4 unclear turns in a row the engine hands the caller to staff itself. The simulated callers vary
-from run to run, so a single pass is evidence, not a guarantee; run `make eval` again after any
-prompt or model change.
+**Latest eval run:** 10/10 on Claude Haiku 5.5 with thinking switched off for speed (14 December
+2026): about 690K prompt tokens, 96% of them served from cache, for a few cents. Every scenario now
+also checks that June never repeats her greeting, after switching thinking off made her do it in 3
+of 10 scenarios (fixed in the prompt). Earlier runs drove two rules into code: nothing is booked,
+charged, changed or cancelled on a turn heard unclearly (the first run caught the model filling in
+a letter of a name it never heard), and after 4 unclear turns in a row the engine hands the caller
+to staff itself. The simulated callers vary from run to run, so a single pass is evidence, not a
+guarantee; run `make eval` again after any prompt or model change.
 
 ## The agent
 
@@ -468,7 +470,7 @@ async version (see below).
 **Built deeply:** the PMS's booking logic and its race (three layers, tested with threads,
 processes, overlapping stays and random concurrent traffic, plus the HTTP race demo); deposits and
 refunds including declines, timeouts, lost holds and refund failures; the tool guards; the prompt
-and per-property config structure; the fail-safe paths; 141 offline tests, including the real
+and per-property config structure; the fail-safe paths; 142 offline tests, including the real
 Anthropic SDK run against a mock transport, and simulated-caller evals for every scenario.
 
 **Stubbed or simplified, knowingly:**

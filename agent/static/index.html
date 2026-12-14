@@ -205,6 +205,7 @@
       <summary>Demo controls</summary>
       <label><input type="checkbox" id="bad-line"> Bad line: what I say arrives as hard to hear</label>
       <label><input type="checkbox" id="show-work" checked> Show what June does</label>
+      <label><input type="checkbox" id="voice-on" checked> Read June's lines aloud (untick to rehearse without spending voice credits)</label>
     </details>
   </aside>
 
@@ -264,6 +265,7 @@ let heldTurn = null;        // a turn said while June's cut-off turn finishes on
 let turnSentAt = null;      // when the caller's last turn went out, for the latency readout
 let lastReplyMs = null;     // how long June's model took for the next line
 let lastLatency = null;
+let lastJuneSound = 0;      // the last time June's voice was audible
 let silenceTimer = null;
 
 // ---------------------------------------------------------------- the call
@@ -325,7 +327,7 @@ function handle(event) {
         turn.classList.add("unspoken");
         tag(turn.querySelector(".words"), "not spoken: you'd cut in");
         pendingCut = { heard: pendingCut?.heard ?? "", unheard: `${pendingCut?.unheard ?? ""} ${event.text}`.trim() };
-      } else {
+      } else if (voiceOn()) {
         speaker.enqueue(event.text, turn);
       }
       break;
@@ -354,10 +356,14 @@ function receivePart(id, text) {
     const turn = addTurn("june", "June", "");
     entry = { turn, text: "", line: null, dropped: dropRestOfTurn };
     if (entry.dropped) turn.classList.add("unspoken");
-    else entry.line = speaker.open(turn);
+    else if (voiceOn()) entry.line = speaker.open(turn);
     streamed.set(id, entry);
   }
   entry.text += text;
+  if (!entry.dropped && !entry.line) {  // June's voice is off: the line is shown, not spoken
+    entry.turn.querySelector(".words").textContent = entry.text;
+    return;
+  }
   if (entry.dropped || entry.line.cancelled) {
     // Written after the caller cut in: it goes in the record, struck through, and into what they missed.
     appendUnheard(entry.turn, text, entry.dropped);
@@ -373,7 +379,7 @@ function endOfLine(id) {
   if (!entry) return;
   streamed.delete(id);
   if (entry.dropped) tag(entry.turn.querySelector(".words"), "not spoken: you'd cut in");
-  else if (!entry.line.cancelled) speaker.close(entry.line);
+  else if (entry.line && !entry.line.cancelled) speaker.close(entry.line);
 }
 
 function appendUnheard(turn, text, wholeLine) {
@@ -389,10 +395,10 @@ function appendUnheard(turn, text, wholeLine) {
 }
 
 // What the caller said, heard by the recognizer or typed.
-function say(text, confidence = null) {
+function say(text, confidence = null, how = "typed") {
   text = text.trim();
   if (!text || !live) return;
-  if (speaker.busy) cutIn("typed");
+  if (speaker.busy) cutIn(how);
   if ($("bad-line").checked) confidence = 0.35;
   const unclear = confidence !== null && confidence < call.unclear_below;
   addTurn("caller", "You", text, unclear);
@@ -469,14 +475,20 @@ function cutsIn(text) {
   const said = words(text);
   if (!said.length) return false;
   if (backchannels.has(said.join(" ")) || said.every((word) => backchannels.has(word))) return false;
-  return !isEcho(said);
+  return !isEcho(said, true);
 }
 
-function isEcho(said) {
-  if (said.length < 3) return false;
+// Is this June's own voice coming back through the speakers? While she talks, a fragment counts as echo
+// when every word of it is something she just said, and a longer phrase when most of it is (60%: the
+// recognizer drops and mishears a few words). After she stops, only a longer, mostly-hers phrase that
+// lands within a second of her last sound is her tail; a short answer that repeats her words ("Two
+// adults.") is the caller answering, and must never be thrown away.
+function isEcho(said, whileJuneTalks) {
+  if (!said.length) return false;
+  if (!whileJuneTalks && (said.length < 3 || performance.now() - lastJuneSound > 1000)) return false;
   const recent = speaker.recentWords();
   const matches = said.filter((word) => recent.has(word)).length;
-  return matches / said.length >= 0.6;
+  return matches / said.length >= (said.length >= 3 ? 0.6 : 1);
 }
 
 function cutIn(how) {
@@ -507,10 +519,10 @@ const hearing = {
     if (speaker.audible) {
       if (!call.listening.barge_in || !cutsIn(text)) { speaker.duck(false); return; }  // "mm-hmm", or her own echo
       cutIn("voice");
-    } else if (isEcho(words(text))) {
+    } else if (isEcho(words(text), false)) {
       return;  // the tail of June's last line, picked up by the microphone
     }
-    say(text, confidence);
+    say(text, confidence, "voice");
   },
 };
 
@@ -1025,6 +1037,7 @@ class DeepgramEar {
 
   receive(message) {
     if (this.paused) return;
+    clearTimeout(this.nudge);
     if (message.type === "SpeechStarted") return hearing.speechStarted();
     if (message.type === "UtteranceEnd") { if (message.last_word_end !== -1) this.flush(); return; }
     if (message.type !== "Results") return;
@@ -1033,9 +1046,17 @@ class DeepgramEar {
     if (message.is_final) {
       if (text) { this.finals.push(text); this.confidences.push(best.confidence); }
       if (this.finals.length) hearing.partial(this.finals.join(" "));
-      if (message.speech_final) this.flush();  // a pause long enough to end the turn
+      if (message.speech_final || message.from_finalize) this.flush();  // a pause long enough to end the turn
     } else if (text) {
       hearing.partial([...this.finals, text].join(" "));
+    }
+    if (this.finals.length || (!message.is_final && text)) {
+      // A safety net: if words are waiting and Deepgram goes quiet (audio stopped flowing, say), ask it to
+      // finalize what it has, and end the turn with whatever came back.
+      this.nudge = setTimeout(() => {
+        if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify({ type: "Finalize" }));
+        this.nudge = setTimeout(() => this.flush(), 800);
+      }, 1500);
     }
   }
 
@@ -1066,7 +1087,7 @@ class DeepgramEar {
 
   maybeListen() {}
 
-  pause() { this.paused = true; this.finals = []; this.confidences = []; if (this.recorder?.state === "recording") this.recorder.pause(); }
+  pause() { this.paused = true; clearTimeout(this.nudge); this.finals = []; this.confidences = []; if (this.recorder?.state === "recording") this.recorder.pause(); }
   resume() { this.paused = false; if (this.recorder?.state === "paused") this.recorder.resume(); }
 
   level() {
@@ -1079,6 +1100,7 @@ class DeepgramEar {
   close() {
     this.closing = true;
     clearInterval(this.keepAlive);
+    clearTimeout(this.nudge);
     try { if (this.recorder && this.recorder.state !== "inactive") this.recorder.stop(); } catch { /* already stopped */ }
     if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify({ type: "CloseStream" }));
     this.stream?.getTracks().forEach((track) => track.stop());
@@ -1153,6 +1175,7 @@ function frame() {
   if (!speaker) return;
   speaker.tick();
   const now = performance.now();
+  if (speaker.audible) lastJuneSound = now;
   const state = !live ? "idle" : muted ? "muted" : keypadOpen ? "keypad" : speaker.busy ? "speaking" : juneBusy ? "thinking" : "listening";
   const orb = $("orb");
   orb.dataset.state = state;
@@ -1366,6 +1389,7 @@ async function cancelKeypad() {
 
 // ---------------------------------------------------------------- small things
 
+function voiceOn() { return $("voice-on").checked; }
 function setStatus(text) { if ($("status").textContent !== text) $("status").textContent = text; }
 function scrollDown() { script.lastElementChild?.scrollIntoView({ block: "end", behavior: "smooth" }); }
 async function post(url, body = {}) {
