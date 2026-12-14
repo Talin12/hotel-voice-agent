@@ -111,7 +111,13 @@ tests/        115 tests, all offline: races, payments, tools, engine, model adap
 checks look at evidence: which tools ran with what, which knowledge-base sections were fetched,
 and what the PMS holds afterwards, not just wording.
 
-**Latest eval run:** _to be filled in after `make eval` with a real key._
+**Latest eval run:** 10/10 on Claude Haiku 5.5 (14 December 2026): about 660K prompt tokens, 97%
+of them served from cache, for a few cents. The first run scored 9/10: on the bad-line scenario the
+agent booked a room after filling in a letter of the caller's name it never heard. That led to two
+rules in code: nothing is booked, charged, changed or cancelled on a turn heard unclearly, and after
+4 unclear turns in a row the engine hands the caller to staff itself. The simulated callers vary
+from run to run, so a single pass is evidence, not a guarantee; run `make eval` again after any
+prompt or model change.
 
 ## The agent
 
