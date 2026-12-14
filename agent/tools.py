@@ -68,6 +68,11 @@ class BookingInput(BaseModel):
     last_name: str = Field(min_length=1, max_length=60)
     phone: str | None = Field(default=None, description="Callback number. Leave empty to use the caller ID.")
     special_requests: str | None = Field(default=None, max_length=300, description="Requests to note, e.g. a crib.")
+    another_room: bool = Field(
+        default=False,
+        description="True only for an additional room identical to one already booked on this call "
+        "(same room type, dates, guests and name), when the caller wants more than one.",
+    )
 
 
 class DepositInput(BaseModel):
@@ -272,9 +277,19 @@ class Toolbox:
             "source": "voice_agent",
         }  # fmt: skip
         # The same booking request on the same call gets the same key: a repeated tool call books once.
-        key = f"{self.session.call_id}:booking:{_fingerprint(body)}"
+        # An extra identical room is asked for explicitly (another_room) and gets a key of its own.
+        fingerprint = _fingerprint(body)
+        earlier = self.session.bookings_by_request.setdefault(fingerprint, [])
+        key = f"{self.session.call_id}:booking:{fingerprint}"
+        if args.another_room and earlier:
+            key += f":room-{len(earlier) + 1}"
         try:
             reservation = self.pms.create_reservation(body, key)
+            if reservation["status"] in ("cancelled", "expired"):
+                # This exact request booked a room earlier on the call that has since been cancelled or has
+                # lapsed; its key would only return that old booking, so book afresh.
+                key += f":after-{reservation['confirmation_number']}"
+                reservation = self.pms.create_reservation(body, key)
         except ServiceError as exc:
             if exc.code != "sold_out":
                 raise
@@ -286,7 +301,18 @@ class Toolbox:
             }
 
         number = reservation["confirmation_number"]
+        if number in self.session.booked_here:
+            # The same request again: the PMS returned the booking already made, and nothing new was booked.
+            repeat = {**self._summary(reservation), "status": "already_booked_on_this_call",
+                      "booking_status": reservation["status"],
+                      "message": "This exact booking was already made on this call, so nothing new was booked. If "
+                      "the caller wants another identical room, call create_booking again with another_room "
+                      "set to true."}  # fmt: skip
+            if reservation["status"] == "held":
+                repeat.pop("say_confirmation_number", None)
+            return repeat
         self.session.booked_here.add(number)
+        earlier.append(number)
         self.session.verified[number] = reservation["version"]
         summary = self._summary(reservation)
         if reservation["status"] == "held":

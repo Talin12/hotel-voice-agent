@@ -29,7 +29,7 @@ Needs Python 3.11+ and, for the live agent only, a model: Claude by default, or 
 
 ```bash
 make setup                 # virtualenv + dependencies (about a minute)
-make test                  # 142 tests: no API key, no running services needed
+make test                  # 144 tests: no API key, no running services needed
 make race                  # 20 callers race for the last room against a 4-process PMS, over HTTP
 
 cp .env.example .env       # ANTHROPIC_API_KEY (or `ant auth login`); CARTESIA_ and DEEPGRAM_API_KEY for voice
@@ -106,7 +106,7 @@ pms/          service.py (availability, booking, holds, payments, the race) · a
 payments/     service.py (tokens, charges, refunds, failure simulation) · app.py · cards.py
 properties/   juniper-house/property.yaml (agent config) · juniper-house/kb/*.md (knowledge base)
 evals/        simulated-caller scenarios against the real model
-tests/        142 tests, all offline: races, payments, tools, engine, model adapters, the console, the eval harness
+tests/        144 tests, all offline: races, payments, tools, engine, model adapters, the console, the eval harness
 ```
 
 ## The seven scenarios
@@ -125,14 +125,17 @@ tests/        142 tests, all offline: races, payments, tools, engine, model adap
 checks look at evidence: which tools ran with what, which knowledge-base sections were fetched,
 and what the PMS holds afterwards, not just wording.
 
-**Latest eval run:** 10/10 on Claude Haiku 5.5 with thinking switched off for speed (14 December
-2026): about 690K prompt tokens, 96% of them served from cache, for a few cents. Every scenario now
-also checks that June never repeats her greeting, after switching thinking off made her do it in 3
-of 10 scenarios (fixed in the prompt). Earlier runs drove two rules into code: nothing is booked,
-charged, changed or cancelled on a turn heard unclearly (the first run caught the model filling in
-a letter of a name it never heard), and after 4 unclear turns in a row the engine hands the caller
-to staff itself. The simulated callers vary from run to run, so a single pass is evidence, not a
-guarantee; run `make eval` again after any prompt or model change.
+**Latest eval run:** 10/10 on Claude Haiku 5.5 with thinking on at medium effort (14 December
+2026): about 640K prompt tokens, 96% of them served from cache, for a few cents. (It first reported
+9/10: the privacy scenario's wording check didn't know "can't say"; June's refusal was right, so
+the check was widened and re-run on the saved transcript.) Every scenario also checks that June
+never repeats her greeting and never narrates her reasoning: switching thinking off for speed made
+her do both (replaying a half-heard question, she read her reasoning aloud 4 times out of 4), which
+is why thinking stays on. Earlier runs drove rules into code: nothing is booked, charged, changed
+or cancelled on a turn heard unclearly, after 4 unclear turns in a row the engine hands the caller
+to staff, and an extra identical room must be asked for explicitly. The simulated callers vary from
+run to run, so a single pass is evidence, not a guarantee; run `make eval` again after any prompt or
+model change.
 
 ## The agent
 
@@ -470,7 +473,7 @@ async version (see below).
 **Built deeply:** the PMS's booking logic and its race (three layers, tested with threads,
 processes, overlapping stays and random concurrent traffic, plus the HTTP race demo); deposits and
 refunds including declines, timeouts, lost holds and refund failures; the tool guards; the prompt
-and per-property config structure; the fail-safe paths; 142 offline tests, including the real
+and per-property config structure; the fail-safe paths; 144 offline tests, including the real
 Anthropic SDK run against a mock transport, and simulated-caller evals for every scenario.
 
 **Stubbed or simplified, knowingly:**

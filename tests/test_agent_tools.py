@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from agent.clients import PaymentsClient, PMSClient, ServiceTimeout
 from payments.app import create_app as create_payments_app
 from payments.db import connection as payments_db
+from pms.models import CancelReservationRequest
 from tests.agent_env import build_env
 from tests.helpers import booked, booking, day, limit_rooms, payment
 
@@ -73,6 +74,26 @@ def test_a_repeated_booking_call_books_once(env, pms):
     assert first["status"] == "confirmed" and second["confirmation_number"] == first["confirmation_number"]
     assert first["say_confirmation_number"].count(",") == 1
     assert booked(pms, "QUEEN", 7) == 1
+
+
+def test_a_second_identical_room_is_booked_only_when_asked_for(env, pms):
+    details = {"room_type": "DOUBLE", "check_in": day(7).isoformat(), "check_out": day(8).isoformat(), "adults": 3,
+               "first_name": "Dana", "last_name": "Reyes"}  # fmt: skip
+    first = env.run("create_booking", **details)
+    again = env.run("create_booking", **details)  # the model repeating itself: nothing new is booked
+    extra = env.run("create_booking", **details, another_room=True)  # the caller wants a second room
+    assert first["status"] == "confirmed" and again["status"] == "already_booked_on_this_call"
+    assert again["confirmation_number"] == first["confirmation_number"] and "another_room" in again["message"]
+    assert extra["status"] == "confirmed" and extra["confirmation_number"] != first["confirmation_number"]
+    assert booked(pms, "DOUBLE", 7) == 2
+
+
+def test_rebooking_after_a_cancellation_on_the_same_call_books_a_new_room(env, pms):
+    first = book_suite(env)
+    pms.cancel_reservation(first["confirmation_number"], CancelReservationRequest(), dry_run=False)
+    again = book_suite(env)  # same details, same call: the old key would only return the cancelled booking
+    assert again["status"] == "held_for_deposit" and again["confirmation_number"] != first["confirmation_number"]
+    assert booked(pms, "SUITE", 7) == 1
 
 
 def test_the_agent_books_at_most_four_rooms_per_call(env):

@@ -27,8 +27,12 @@ llm:
       # For harder conversations, use claude-sonnet-5-5 or claude-opus-5-5. Needs ANTHROPIC_API_KEY.
       provider: anthropic
       model: claude-haiku-5-5
-      effort: medium  # 'low' answers faster but is likelier to skip a lookup; compare with `make eval`
-      thinking: disabled  # answer without thinking first: June starts speaking about a second sooner
+      # Thinking stays on. Switched off, June starts about half a second sooner, but the model then
+      # reasons in its reply, and every word of the reply is spoken: replaying a half-heard question,
+      # it narrated 4 times out of 4 even with a prompt rule against it, and 0 out of 4 with thinking
+      # on. Effort low thought less but led into fewer lookups and failed an eval; medium is the balance.
+      effort: medium
+      thinking: adaptive
     mistral:
       # Works on Mistral's free Experiment plan. Needs MISTRAL_API_KEY from console.mistral.ai.
       provider: openai_compatible

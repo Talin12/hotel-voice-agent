@@ -26,6 +26,7 @@ class CallSession:
     # confirmation number -> reservation version: what this caller may discuss or change
     verified: dict[str, int] = field(default_factory=dict)
     booked_here: set[str] = field(default_factory=set)  # bookings made during this call
+    bookings_by_request: dict[str, list[str]] = field(default_factory=dict)  # request fingerprint -> bookings
     # confirmation number -> fingerprint of the change or cancellation quote the caller heard
     quotes: dict[str, str] = field(default_factory=dict)
     deposit_attempts: Counter = field(default_factory=Counter)

@@ -69,7 +69,8 @@ def test_the_request_carries_caching_effort_and_the_operator_note():
 
     body = sent["body"]
     assert sent["path"] == "/v1/messages"
-    assert body["model"] == "claude-haiku-5-5" and body["output_config"] == {"effort": "medium"}
+    settings = load_property("juniper-house").llm
+    assert body["model"] == "claude-haiku-5-5" and body["output_config"] == {"effort": settings.effort}
     assert body["cache_control"] == {"type": "ephemeral"}  # automatic caching of the conversation
     assert body["system"][0]["cache_control"] == {"type": "ephemeral"}  # explicit breakpoint after the static prompt
     assert body["messages"][1] == {"role": "system", "content": request_args()["messages"][1]["content"]}
