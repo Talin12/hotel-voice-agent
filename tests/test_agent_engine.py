@@ -161,3 +161,15 @@ def test_a_bad_property_config_fails_at_startup(tmp_path, path, bad_value):
     (target / "property.yaml").write_text(yaml.safe_dump(raw))
     with pytest.raises(ValidationError):
         load_property("juniper-house", properties_dir=tmp_path)
+
+
+def test_a_caller_who_stays_unclear_is_handed_to_staff_without_the_model(env, clock):
+    limit = env.config.handoff.hand_off_after_unclear_turns
+    llm = ScriptedLLM(*[says("Sorry, which day was that?") for _ in range(limit - 1)])  # no reply for the last
+    agent = make_agent(env, llm, clock)
+    for _ in range(limit):
+        agent.caller_said("i need the [inaudible] for", confidence=0.3)
+
+    assert len(llm.requests) == limit - 1
+    assert env.channel.said[-1] == env.config.handoff.unclear_line
+    assert env.channel.transfers[0][0] == "the front desk" and env.session.ended

@@ -145,8 +145,8 @@ class CallRunner:
             self.emit("model", ms=entry["ms"], cached=usage.get("cache_read_input_tokens", 0))
         elif event == "operator_note":
             self.emit("note", text=f"Phone system note to June: {entry['text']}")
-        elif event == "fail_safe":
-            self.emit("note", text=f"Fail-safe: {entry['reason']}. June hands the call to staff.")
+        elif event == "automatic_handoff":
+            self.emit("note", text=f"Automatic hand-off ({entry['reason']}): the engine passes the call to staff.")
         elif event == "ticket_created":
             self.emit("note", text=f"Message left for staff (ticket {entry['ticket']}).")
         elif event == "call_ended":

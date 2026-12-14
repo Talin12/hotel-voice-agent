@@ -70,6 +70,8 @@ handoff:
       transfer_number: "+1 707 555 0101"
       hours: {weekdays: "09:00-17:00"}
   max_unclear_turns: 2  # unclear turns in a row before the agent is told to offer a transfer
+  hand_off_after_unclear_turns: 4  # ...and before the engine passes the caller to staff itself
+  unclear_line: I'm sorry, I'm having a hard time hearing you, so let me pass you to someone at the hotel.
   # Rendered into the system prompt as the reasons to hand off.
   hand_off_when:
     - The caller asks for a person, a manager or a particular member of staff.

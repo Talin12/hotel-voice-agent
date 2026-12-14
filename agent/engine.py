@@ -10,7 +10,8 @@ Three things it does that the model doesn't decide:
 * The conversation is append-only: replies, including thinking blocks, are sent back exactly as
   they came. That is what the model's thinking and the prompt cache both depend on.
 * When the model can't be trusted to continue (an API failure, a refusal, a runaway tool loop),
-  a fixed fail-safe says a scripted line and hands the caller to staff without asking the model.
+  or the caller still can't be understood after several unclear turns, the engine says a fixed
+  line and hands the caller to staff without asking the model.
 """
 
 from __future__ import annotations
@@ -63,6 +64,10 @@ class Agent:
         self.session.silence_streak = 0
         self.session.log("caller_said", text=text, confidence=confidence)
         self.messages.append({"role": "user", "content": text})
+        if unclear and self.session.unclear_streak >= self.config.handoff.hand_off_after_unclear_turns:
+            # The model has had its chances; a person on the line will do better than another guess.
+            self._hand_off_without_model("the caller couldn't be understood", self.config.handoff.unclear_line)
+            return
         if unclear:
             note = f"The caller's last turn was transcribed with low confidence ({confidence:.2f}); words may be wrong."
             if self.session.unclear_streak > self.config.handoff.max_unclear_turns:
@@ -96,7 +101,7 @@ class Agent:
                 reply = self.llm.complete(system=self.system, messages=self.messages, tools=self.tools)
             except LLMError as exc:
                 self.session.log("llm_error", kind=exc.kind, message=str(exc))
-                self._fail_safe(f"the language model is unavailable ({exc.kind})")
+                self._hand_off_without_model(f"the language model is unavailable ({exc.kind})")
                 return
             self.messages.append({"role": "assistant", "content": reply.content})
             self.session.log("llm_reply", stop_reason=reply.stop_reason, ms=reply.latency_ms, usage=reply.usage)
@@ -105,7 +110,7 @@ class Agent:
             if reply.text:
                 self._say(reply.text)  # spoken before any tools run: "Let me check that" covers the wait
             if reply.stop_reason == "refusal":
-                self._fail_safe("the language model declined to answer")
+                self._hand_off_without_model("the language model declined to answer")
                 return
             if not reply.tool_calls:
                 return
@@ -123,12 +128,12 @@ class Agent:
             self.messages.append({"role": "user", "content": results})
             if self.session.ended:  # transferred or hung up
                 return
-        self._fail_safe("too many steps in one turn")
+        self._hand_off_without_model("too many steps in one turn")
 
-    def _fail_safe(self, reason: str) -> None:
+    def _hand_off_without_model(self, reason: str, line: str | None = None) -> None:
         """Say a fixed line and get the caller to a person, without asking the model anything."""
-        self.session.log("fail_safe", reason=reason)
-        self._say(self.config.agent.fallback_line)
+        self.session.log("automatic_handoff", reason=reason)
+        self._say(line or self.config.agent.fallback_line)
         last_words = next(
             (m["content"] for m in reversed(self.messages) if m["role"] == "user" and isinstance(m["content"], str)),
             "",
@@ -143,7 +148,7 @@ class Agent:
                 f"{self._default_department_label().capitalize()} is closed right now, so I've passed your details "
                 "on and they'll call you back when they open. I'm sorry about that, and thank you for calling."
             )
-            self.session.end("fail-safe message taken")
+            self.session.end("automatic hand-off: message taken")
 
     def _note(self, text: str) -> None:
         self.messages.append({"role": "system", "content": text})

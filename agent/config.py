@@ -141,8 +141,16 @@ class Department(BaseModel):
 
 class HandoffSettings(BaseModel):
     departments: dict[str, Department] = Field(min_length=1)
-    max_unclear_turns: int = Field(ge=1)
+    max_unclear_turns: int = Field(ge=1)  # after this many in a row, the model is told to offer staff
+    hand_off_after_unclear_turns: int = Field(ge=2)  # after this many, the engine hands off by itself
+    unclear_line: str  # what the agent says when it hands off because it can't understand the caller
     hand_off_when: list[str] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _limits_in_order(self) -> HandoffSettings:
+        if self.hand_off_after_unclear_turns <= self.max_unclear_turns:
+            raise ValueError("hand_off_after_unclear_turns must be larger than max_unclear_turns")
+        return self
 
 
 class PropertyConfig(BaseModel):
