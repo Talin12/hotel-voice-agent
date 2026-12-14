@@ -50,7 +50,7 @@ voice:
   provider: cartesia
   api_key_env: CARTESIA_API_KEY
   model: sonic-3.6
-  voice_id:  # chosen from Cartesia's library with `python scripts/voices.py`; empty picks one automatically
+  voice_id: f786b574-daa5-4673-aa0c-cbe3e8534c02  # Katie ("conversational support"); list others with `make voices`
   language: en
   speed: 1.0
 
